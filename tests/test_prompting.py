@@ -289,3 +289,50 @@ def test_gemini_bad_request_is_not_retried(monkeypatch):
     monkeypatch.setattr(g.urllib.request, "urlopen", fake_urlopen)
     with pytest.raises(RuntimeError):
         g.GeminiBackend(api_key="k").complete("s", "u", output_schema(LABELS))
+
+
+def test_pacing_wait_is_not_counted_as_latency(tmp_path):
+    """Free-tier pacing happens before the timer starts, so latency is the request alone."""
+    import time
+
+    class PacedBackend:
+        name, model = "fake", "m"
+
+        def pace(self):
+            time.sleep(0.3)
+
+        def complete(self, system, user, schema):
+            return Completion(text=ok("Mortgage"), input_tokens=10, output_tokens=5)
+
+    r = PromptRouter(backend=PacedBackend(), cache_dir=tmp_path).fit(LABELS, LABELS)
+    rec = r.route_one("1", "my mortgage servicer lost my payment")
+    assert rec["timing"] == "call_only" and rec["latency_ms"] < 100
+
+
+def test_gemini_latency_ignores_records_timed_with_pacing():
+    from complaint_intel.eval.run_prompting import prompt_metrics
+
+    old = {"product": "Mortgage", "status": "ok", "attempts": 1, "latency_ms": 4300.0, "input_tokens": 1, "output_tokens": 1}
+    new = {**old, "latency_ms": 500.0, "timing": "call_only"}
+    m = prompt_metrics(["Mortgage", "Mortgage"], [old, new], LABELS, call_only_latency=True, measured_on="Google API")
+    assert m["latency"]["p95_ms"] == 500.0 and m["latency"]["n_timed"] == 1
+    assert m["n"] == 2  # quality still uses every answer
+    m = prompt_metrics(["Mortgage"], [old], LABELS, call_only_latency=True)
+    assert m["latency"]["p95_ms"] is None
+
+
+@pytest.mark.parametrize("exc", ["remote", "reset"])
+def test_gemini_dropped_connection_is_retried(monkeypatch, exc):
+    import http.client
+
+    from complaint_intel.models import prompting_gemini as g
+
+    err = http.client.RemoteDisconnected("closed") if exc == "remote" else ConnectionResetError("reset")
+
+    def fake_urlopen(req, timeout):
+        raise err
+
+    monkeypatch.setattr(g.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(RateLimited) as e:
+        g.GeminiBackend(api_key="k").complete("s", "u", output_schema(LABELS))
+    assert not e.value.daily  # temporary: the router backs off and retries

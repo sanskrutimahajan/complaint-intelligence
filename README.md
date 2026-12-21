@@ -65,17 +65,26 @@ Scored on the 200K newest complaints, which the model never saw in training.
 
 Every approach is scored on the same fixed random sample of 2,000 test complaints. LLMs are expensive to run on all 200K. All prompting rows use the same prompt, the same 11 few-shot examples (one per product, from training data only), temperature 0, and a JSON schema that restricts the answer to the 11 products. An invalid answer is retried once, then counted as unparseable (and wrong). See [ADR 004](docs/decisions/004-prompting-comparison.md).
 
-| Approach | Macro-F1 | Accuracy | Unparseable | p50 / p95 latency | Cost / 1,000 | Est. paid cost / 1,000 |
-|---|---|---|---|---|---|---|
-| TF-IDF + logistic regression | 0.662 (95% CI 0.619–0.699) | 81.0% | 0% | 0.4 / 0.7 ms | $0 | $0 |
-| Ollama qwen2.5 7B, zero-shot (local) | _running_ | | | | $0 | n/a (local) |
-| Ollama qwen2.5 7B, few-shot (local) | _running_ | | | | $0 | n/a (local) |
-| Gemini 3.5 Flash-Lite, zero-shot (free tier) | _pending_ | | | | $0 | _estimate_ |
-| Gemini 3.5 Flash-Lite, few-shot (free tier) | _pending_ | | | | $0 | _estimate_ |
-| Fine-tuned DistilBERT encoder | _pending (Colab)_ | | 0% | | $0 | $0 |
-| Qwen2.5 1.5B + LoRA | _pending (Colab)_ | | 0% | | $0 | $0 |
+| Approach | Macro-F1 | Accuracy | Unparseable | p50 / p95 latency | Measured on | Cost / 1,000 | Est. paid cost / 1,000 |
+|---|---|---|---|---|---|---|---|
+| TF-IDF + logistic regression | 0.662 (95% CI 0.619–0.699) | 81.0% | 0% | 0.4 / 0.7 ms | Mac CPU (Apple silicon) | $0 | $0 |
+| Ollama qwen2.5 7B, zero-shot (local) | _running_ | | | | Mac, local Ollama | $0 | n/a (local) |
+| Ollama qwen2.5 7B, few-shot (local) | _running_ | | | | Mac, local Ollama | $0 | n/a (local) |
+| Gemini 3.5 Flash-Lite, few-shot (free tier) | _running_ | | | | Google API | $0 | _estimate_ |
+| Gemini 3.5 Flash-Lite, zero-shot (free tier) | _after few-shot_ | | | | Google API | $0 | _estimate_ |
+| Fine-tuned DistilBERT encoder (GPU) | _pending (Colab)_ | | 0% | | Colab T4 GPU | $0 | $0 |
+| Fine-tuned DistilBERT encoder (CPU) | same as GPU | | 0% | | Mac CPU | $0 | $0 |
+| Qwen2.5 1.5B + LoRA (GPU) | _pending (Colab)_ | | 0% | | Colab T4 GPU | $0 | $0 |
+| Qwen2.5 1.5B + LoRA (CPU) | same as GPU | | 0% | | Mac CPU | $0 | $0 |
 
 "Est. paid cost" multiplies the logged token counts by Google's published paid-tier prices. It is an estimate; nothing was billed.
+
+How to read the latency column:
+- Latency is per complaint, one at a time, on the hardware shown. Gemini's latency is the API call alone: free-tier pacing waits and retry backoff are not counted.
+- The fine-tuned models are scored once on Colab's GPU; the CPU rows reuse those predictions (same quality) and time 200 complaints on the Mac.
+- Models over the latency budget are excluded for speed on that hardware, not for quality. Their macro-F1 is still reported, so the trade-off is visible.
+
+How the training data differs: TF-IDF trains on the full training set (935K complaints) with class weights. The encoder (43K) and LoRA (22K) train on balanced samples capped per product, to fit free Colab time. Balancing helps small products like prepaid cards and debt management, but means the fine-tuned models see far fewer examples of the large ones. The prompting models see no training data beyond the 11 examples.
 
 `make compare` rebuilds this table with a bootstrap 95% interval per row and a confusion matrix per model, then picks the production router: the best macro-F1 among models within budget (p95 latency 200 ms, $1 per 1,000 complaints at paid prices, at most 1% unparseable), and only if it beats TF-IDF by more than chance. See [ADR 007](docs/decisions/007-production-model-selection.md). The encoder and LoRA models are trained on a free Colab GPU (ADRs [005](docs/decisions/005-fine-tuned-encoder.md), [006](docs/decisions/006-lora-small-llm.md)).
 
@@ -102,7 +111,9 @@ make install        # install dependencies
 make data           # download the data (~1 GB) and prepare splits
 make train          # train and evaluate, log to MLflow
 make prompt-ollama  # prompting comparison with a local model (needs Ollama)
-make prompt-gemini  # same with Gemini free tier (needs GEMINI_API_KEY, see .env.example)
+make prompt-gemini       # Gemini free tier, few-shot (needs GEMINI_API_KEY, see .env.example); run daily
+make prompt-gemini-zero  # Gemini zero-shot, once few-shot has finished
+make compare             # results table, confusion matrices, production-model choice
 make serve          # API at http://localhost:8000/docs
 make test           # run the tests
 ```
@@ -111,7 +122,8 @@ No time for the full download? Run `make sample && make data-sample && make trai
 
 ## Limitations
 
-- Gemini runs on the free tier, which limits requests per day, so a full run can span more than one day (answers are cached and resumed). Only one hosted model was tested.
+- Gemini runs on the free tier (500 requests a day), so the 2,000-complaint sample takes about 4 days per mode. Few-shot runs first as the stronger setup; zero-shot follows and may be reported on fewer complaints. Answers are cached and resumed. Only one hosted model was tested.
+- About 300 Gemini answers cached before a timing fix included the free-tier pacing wait in their latency. Their answers count toward quality, but they are left out of the latency figures.
 - The Gemini paid-tier cost is an estimate from token counts and published prices, not a billed amount.
 - Free-tier Gemini requests may be used by Google to improve its products. That is acceptable here only because CFPB narratives are public. Never send non-public complaint data through the free tier; use the local Ollama path or a paid, no-training agreement.
 

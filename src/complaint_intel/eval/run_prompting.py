@@ -24,13 +24,19 @@ from complaint_intel.config import PATHS, PROMPTING
 from complaint_intel.data.prepare import load_split
 from complaint_intel.eval.metrics import routing_metrics, save_predictions
 from complaint_intel.models.base import predict
-from complaint_intel.models.prompting import UNPARSEABLE, PromptRouter, QuotaExhausted, build_fixed_inputs
+from complaint_intel.models.prompting import TIMING, UNPARSEABLE, PromptRouter, QuotaExhausted, build_fixed_inputs
 
 
-def prompt_metrics(y_true, records: list[dict], labels: list[str], price_in: float = 0.0, price_out: float = 0.0) -> dict:
-    """Same metrics as the other models, plus the unparseable rate and an estimated paid-tier cost."""
+def prompt_metrics(y_true, records: list[dict], labels: list[str], price_in: float = 0.0, price_out: float = 0.0,
+                   measured_on: str = "", call_only_latency: bool = False) -> dict:
+    """Same metrics as the other models, plus the unparseable rate and an estimated paid-tier cost.
+
+    ``call_only_latency``: use only records timed without pacing waits (Gemini; see prompting.TIMING).
+    Quality metrics always use every record.
+    """
     y_pred = [r["product"] for r in records]  # unparseable answers count as wrong for every product
-    lat = np.array([r["latency_ms"] for r in records])
+    timed = [r for r in records if r.get("timing") == TIMING] if call_only_latency else records
+    lat = np.array([r["latency_ms"] for r in timed])
     tok_in = sum(r["input_tokens"] for r in records)
     tok_out = sum(r["output_tokens"] for r in records)
     n = max(len(records), 1)
@@ -39,11 +45,16 @@ def prompt_metrics(y_true, records: list[dict], labels: list[str], price_in: flo
         "routing": routing_metrics(y_true, y_pred, labels),
         "unparseable_rate": sum(r["status"] == "unparseable" for r in records) / n,
         "retried_rate": sum(r["attempts"] > 1 for r in records) / n,
-        "latency": {"p50_ms": float(np.percentile(lat, 50)), "p95_ms": float(np.percentile(lat, 95))},
+        "latency": {"p50_ms": float(np.percentile(lat, 50)) if len(lat) else None,
+                    "p95_ms": float(np.percentile(lat, 95)) if len(lat) else None,
+                    "n_timed": len(timed), "measured_on": measured_on},
         "tokens": {"input_per_complaint": tok_in / n, "output_per_complaint": tok_out / n},
         "cost_per_1k_usd": 0.0,  # actually billed: free tier / local
         "estimated_paid_cost_per_1k_usd": 1000 * (tok_in * price_in + tok_out * price_out) / 1e6 / n,
     }
+
+
+MEASURED_ON = {"ollama": "Mac, local Ollama", "gemini": "Google API over the internet"}
 
 
 def _backend(name: str):
@@ -73,10 +84,11 @@ def log_to_mlflow(run_name: str, params: dict, m: dict, path) -> None:
     mlflow.set_experiment("complaint-routing")
     with mlflow.start_run(run_name=run_name):
         mlflow.log_params({**params, "sample_size": m["n"]})
-        mlflow.log_metrics({"macro_f1": m["routing"]["macro_f1"], "accuracy": m["routing"]["accuracy"],
+        metrics = {"macro_f1": m["routing"]["macro_f1"], "accuracy": m["routing"]["accuracy"],
                             "unparseable_rate": m["unparseable_rate"], "p50_ms": m["latency"]["p50_ms"],
                             "p95_ms": m["latency"]["p95_ms"], "cost_per_1k_usd": m["cost_per_1k_usd"],
-                            "estimated_paid_cost_per_1k_usd": m["estimated_paid_cost_per_1k_usd"]})
+                            "estimated_paid_cost_per_1k_usd": m["estimated_paid_cost_per_1k_usd"]}
+        mlflow.log_metrics({k: v for k, v in metrics.items() if v is not None})
         mlflow.log_artifact(str(path))
 
 
@@ -124,9 +136,10 @@ def main() -> None:
     for mode, router in routers.items():
         recs = router.predict_records(ids, texts)  # all cached now: no requests sent
         m = {"model": router.name, "params": router.params,
-             **prompt_metrics(sample["product"].tolist(), recs, labels, price_in, price_out)}
+             **prompt_metrics(sample["product"].tolist(), recs, labels, price_in, price_out,
+                                measured_on=MEASURED_ON[args.backend], call_only_latency=args.backend == "gemini")}
         print(f"{router.name}: macro-F1 {m['routing']['macro_f1']:.3f} | accuracy {m['routing']['accuracy']:.3f} | "
-              f"unparseable {m['unparseable_rate']:.1%} | p50 {m['latency']['p50_ms']:.0f} ms | "
+              f"unparseable {m['unparseable_rate']:.1%} | p50 {m['latency']['p50_ms'] or float('nan'):.0f} ms | "
               f"est. paid ${m['estimated_paid_cost_per_1k_usd']:.3f}/1k")
         if args.limit:
             continue  # smoke runs are not saved as results

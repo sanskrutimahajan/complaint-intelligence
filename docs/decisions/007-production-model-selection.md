@@ -15,9 +15,22 @@ Phase 2 produces up to seven routers: TF-IDF, four prompting rows (Ollama and Ge
    - cost is at most **$1 per 1,000 complaints at paid-tier prices** (`CI_MAX_COST_PER_1K`). Free-tier cost is $0, but the free tier is not a production option, so the paid estimate is what counts;
    - unparseable answers are at most **1%**.
 2. **Accuracy.** Among eligible models, take the highest macro-F1 (macro, so small product teams count as much as credit reporting).
-3. **Significance.** If that model isn't TF-IDF, compare it with TF-IDF on the same complaints using a paired bootstrap (1,000 resamples). If the 95% interval for the macro-F1 difference includes 0, keep TF-IDF: a bigger model has to earn its extra cost and operational weight.
+3. **Significance.** If that model isn't TF-IDF, compare it with TF-IDF on the same complaints using a paired bootstrap: the 2,000 complaints are resampled together 1,000 times, and macro-F1(model) − macro-F1(TF-IDF) is computed on each resample. If the 95% interval for that difference includes 0, keep TF-IDF: a bigger model has to earn its extra cost and operational weight. Overlapping per-model intervals are *not* used for this decision; they are shown for context only, because two models scored on the same complaints are correlated.
 
 Every row also gets its own 95% bootstrap interval, and a confusion-matrix PNG in `artifacts/confusion/`.
+
+## Where latency is measured
+
+Latency depends on hardware as much as on the model, so every latency in the table names where it was measured:
+
+| Model | Measured on |
+|---|---|
+| TF-IDF | Mac CPU (Apple silicon), one complaint at a time |
+| Ollama (Qwen2.5 7B) | the same Mac, through local Ollama |
+| Gemini | Google's API over the internet: **the request alone**. Free-tier pacing (14 requests a minute) and backoff after "too many requests" are outside the timer. Answers cached before this fix are kept for quality but excluded from latency. |
+| Encoder, LoRA | twice: a Colab T4 GPU (the scoring run) and the Mac CPU (200 complaints, using the same model). Quality is identical; the two rows show what the hardware buys. |
+
+**Prompting models are expected to be excluded by latency, not by quality.** A 7B model on a laptop and a network round trip to Gemini both take far longer than 200 ms per complaint. A 1.5B LoRA model on CPU probably does too; on a GPU it may not. Their macro-F1 stays in the table so the trade-off is visible: a reader can see how much accuracy the budget costs, and rerun with a different budget (`CI_MAX_P95_MS`) for a GPU-backed deployment.
 
 ## Why these numbers
 

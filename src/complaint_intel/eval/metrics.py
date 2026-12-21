@@ -75,15 +75,23 @@ def auto_route_metrics(y_true: Sequence[str], y_pred: Sequence[str], confidence:
         },
     }
 
+def local_hardware() -> str:
+    """Where a locally measured latency came from, e.g. "Mac arm64 CPU" (latency means little without it)."""
+    import platform
+
+    return f"{ {'Darwin': 'Mac'}.get(platform.system(), platform.system()) } {platform.machine()} CPU"
+
+
 def latency_ms(fn: Callable[[list[str]], object], texts: Sequence[str], n: int = 200) -> dict:
-    """Per-complaint latency, one text at a time (how a live service sees it)."""
+    """Per-complaint latency, one text at a time (how a live service sees it), on this machine's CPU."""
     times = []
     for t in list(texts)[:n]:
         start = time.perf_counter()
         fn([t])
         times.append((time.perf_counter() - start) * 1000)
     arr = np.asarray(times)
-    return {"p50_ms": float(np.percentile(arr, 50)), "p95_ms": float(np.percentile(arr, 95))}
+    return {"p50_ms": float(np.percentile(arr, 50)), "p95_ms": float(np.percentile(arr, 95)),
+            "n_timed": len(arr), "measured_on": local_hardware()}
 
 
 def cost_per_1k(total_cost_usd: float, n_complaints: int) -> float:

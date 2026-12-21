@@ -166,6 +166,11 @@ class Backend(Protocol):
 # ---------------------------------------------------------------- router
 
 
+# Marks cached records whose latency_ms is the request alone. Gemini records cached before this marker
+# existed included the free-tier pacing wait (~4.3 s at 14 RPM), so their latency is not used (see prompt_metrics).
+TIMING = "call_only"
+
+
 @dataclass
 class PromptRouter:
     """Routing model that prompts an LLM. Implements the shared ``fit`` / ``predict_proba`` interface."""
@@ -221,8 +226,15 @@ class PromptRouter:
 
     # -- calling ----------------------------------------------------------------
     def _call_with_backoff(self, system: str, user: str, schema: dict) -> tuple[Completion, float]:
-        """One request, retried on 429 with exponential backoff. Returns (completion, latency of the successful call)."""
+        """One request, retried on 429 with exponential backoff. Returns (completion, latency of the successful call).
+
+        Latency covers only the successful request itself: client-side pacing (``backend.pace``), backoff after a
+        429 or 5xx, and failed attempts are all outside the timer, so free-tier waiting never inflates it.
+        """
+        pace = getattr(self.backend, "pace", None)
         for attempt in range(self.max_rate_retries + 1):
+            if callable(pace):
+                pace()
             start = time.perf_counter()
             try:
                 result = self.backend.complete(system, user, schema)
@@ -250,10 +262,10 @@ class PromptRouter:
             if parsed:
                 product, conf = parsed
                 return {"complaint_id": complaint_id, "product": product, "confidence": conf, "status": "ok",
-                        "attempts": attempt, "latency_ms": latency, "input_tokens": tokens_in,
+                        "attempts": attempt, "latency_ms": latency, "timing": TIMING, "input_tokens": tokens_in,
                         "output_tokens": tokens_out}
         return {"complaint_id": complaint_id, "product": UNPARSEABLE, "confidence": 0.0, "status": "unparseable",
-                "attempts": 2, "latency_ms": latency, "input_tokens": tokens_in, "output_tokens": tokens_out,
+                "attempts": 2, "latency_ms": latency, "timing": TIMING, "input_tokens": tokens_in, "output_tokens": tokens_out,
                 "last_raw": (result.text or "")[:300]}
 
     def predict_records(self, ids: Sequence[str], texts: Sequence[str], progress: bool = False) -> list[dict]:

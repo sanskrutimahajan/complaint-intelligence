@@ -35,8 +35,10 @@ MODELS: list[tuple[str, str, str, str | None]] = [
     ("prompt_ollama_few", "Qwen2.5 7B, few-shot (Ollama)", "metrics_prompt_ollama_few.json", None),
     ("prompt_gemini_zero", "Gemini 3.5 Flash-Lite, zero-shot", "metrics_prompt_gemini_zero.json", None),
     ("prompt_gemini_few", "Gemini 3.5 Flash-Lite, few-shot", "metrics_prompt_gemini_few.json", None),
-    ("encoder", "Fine-tuned DistilBERT", "metrics_encoder.json", "sample"),
-    ("lora", "Qwen2.5 1.5B + LoRA", "metrics_lora.json", "sample"),
+    ("encoder", "Fine-tuned DistilBERT (CPU)", "metrics_encoder.json", "sample"),
+    ("encoder_gpu", "Fine-tuned DistilBERT (GPU)", "metrics_encoder.json", "sample_gpu"),
+    ("lora", "Qwen2.5 1.5B + LoRA (CPU)", "metrics_lora.json", "sample"),
+    ("lora_gpu", "Qwen2.5 1.5B + LoRA (GPU)", "metrics_lora.json", "sample_gpu"),
 ]
 BASELINE = "tfidf"
 
@@ -46,6 +48,7 @@ class Row:
     key: str
     name: str
     status: str  # "done" | "pending"
+    measured_on: str = ""  # hardware the latency was timed on
     macro_f1: float | None = None
     accuracy: float | None = None
     f1_ci: tuple[float, float] | None = None
@@ -66,13 +69,16 @@ def load_rows(artifacts: Path) -> tuple[list[Row], dict[str, dict]]:
             rows.append(Row(key, name, "pending", why_not="not run yet"))
             continue
         m = json.loads(path.read_text())
+        if section and section not in m:  # e.g. scored on the Mac only, so no GPU view
+            rows.append(Row(key, name, "pending", why_not=f"no '{section}' view"))
+            continue
         m = m[section] if section else m
         metrics[key] = m
         cost = m.get("cost_per_1k_usd", 0.0)
         rows.append(Row(
             key, name, "done",
             macro_f1=m["routing"]["macro_f1"], accuracy=m["routing"]["accuracy"],
-            p95_ms=m.get("latency", {}).get("p95_ms"),
+            p95_ms=m.get("latency", {}).get("p95_ms"), measured_on=m.get("latency", {}).get("measured_on", ""),
             cost_per_1k_usd=cost, paid_cost_per_1k_usd=m.get("estimated_paid_cost_per_1k_usd", cost),
             unparseable_rate=m.get("unparseable_rate", 0.0), n=m.get("n"),
         ))
@@ -82,7 +88,7 @@ def load_rows(artifacts: Path) -> tuple[list[Row], dict[str, dict]]:
 def load_predictions(artifacts: Path, key: str):
     import pandas as pd
 
-    path = artifacts / "predictions" / f"{key}.parquet"
+    path = artifacts / "predictions" / f"{key.removesuffix('_gpu')}.parquet"  # CPU and GPU rows share predictions
     return pd.read_parquet(path) if path.exists() else None
 
 
@@ -152,17 +158,19 @@ def _fmt(v, f):
 
 
 def to_markdown(rows: list[Row], decision: dict) -> str:
-    out = ["| Model | Macro-F1 (95% CI) | Accuracy | p95 latency | Cost / 1K (paid tier) | Unparseable | Within budget |",
-           "|---|---|---|---|---|---|---|"]
+    out = ["| Model | Macro-F1 (95% CI) | Accuracy | p95 latency | Measured on | Cost / 1K (paid tier) | Unparseable | Within budget |",
+           "|---|---|---|---|---|---|---|---|"]
     for r in rows:
         if r.status != "done":
-            out.append(f"| {r.name} | pending | | | | | |")
+            out.append(f"| {r.name} | pending | | | | | | |")
             continue
         ci = f" ({r.f1_ci[0]:.3f}–{r.f1_ci[1]:.3f})" if r.f1_ci else ""
-        out.append(f"| {r.name} | {r.macro_f1:.3f}{ci} | {r.accuracy:.1%} | {_fmt(r.p95_ms, '.1f')} ms | "
+        out.append(f"| {r.name} | {r.macro_f1:.3f}{ci} | {r.accuracy:.1%} | {_fmt(r.p95_ms, '.1f')} ms | {r.measured_on} | "
                    f"${r.paid_cost_per_1k_usd:.2f} | {r.unparseable_rate:.1%} | {'yes' if r.eligible else 'no: ' + r.why_not} |")
     pick = next((r.name for r in rows if r.key == decision.get("model")), "none yet")
-    out += ["", f"Production router: **{pick}**. {decision['reason']}."]
+    out += ["", f"Production router: **{pick}**. {decision['reason']}.",
+            "", "Latency is per complaint, one at a time, on the hardware shown. Models over the latency budget are "
+            "excluded for speed on that hardware, not for quality: their macro-F1 is still reported."]
     return "\n".join(out)
 
 
@@ -204,7 +212,7 @@ def run(artifacts: Path = PATHS.artifacts_dir, plots: bool = True) -> dict:
         if p is not None:
             preds[r.key] = p
             r.f1_ci = bootstrap_f1(p["y_true"], p["y_pred"], labels, SELECTION.bootstrap_samples, SELECTION.bootstrap_seed)
-        if plots:
+        if plots and not r.key.endswith("_gpu"):  # same predictions as the CPU row
             plot_confusion(metrics[r.key], r.name, artifacts / "confusion" / f"{r.key}.png")
     apply_budget(rows)
     decision = choose(rows, preds, labels)

@@ -8,6 +8,7 @@ The API key is read from the GEMINI_API_KEY environment variable and is never wr
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -62,8 +63,11 @@ class GeminiBackend:
             raise RuntimeError("Set GEMINI_API_KEY (see .env.example). The free tier needs no billing account.")
         self._last_call = 0.0
 
-    def _pace(self) -> None:
-        """Optional client-side pacing from GEMINI_RPM; 429s are handled by the caller either way."""
+    def pace(self) -> None:
+        """Optional client-side pacing from GEMINI_RPM; 429s are handled by the caller either way.
+
+        Called by PromptRouter *before* it starts the latency timer, so the wait is not counted as latency.
+        """
         if self.cfg.gemini_rpm:
             gap = 60.0 / self.cfg.gemini_rpm - (time.monotonic() - self._last_call)
             if gap > 0:
@@ -82,7 +86,6 @@ class GeminiBackend:
         }
 
     def complete(self, system: str, user: str, schema: dict) -> Completion:
-        self._pace()
         url = f"{self.cfg.gemini_url}/models/{self.model}:generateContent"
         req = urllib.request.Request(url, data=json.dumps(self.request_body(system, user, schema)).encode(),
                                      headers={"Content-Type": "application/json", "x-goog-api-key": self.api_key})
@@ -95,7 +98,9 @@ class GeminiBackend:
             if e.code in (500, 502, 503, 504):  # temporary server trouble, e.g. "model overloaded": back off, retry
                 raise RateLimited(None, f"gemini HTTP {e.code} (temporary)") from e
             raise RuntimeError(f"Gemini HTTP {e.code}: {e.read().decode()[:500]}") from e
-        except (urllib.error.URLError, TimeoutError) as e:  # dropped connection or timeout: back off, retry
+        # Dropped connection or timeout: back off, retry. RemoteDisconnected (an http.client.HTTPException) and
+        # ConnectionResetError are not URLErrors, so they are listed explicitly.
+        except (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError) as e:
             raise RateLimited(None, f"gemini network error: {e}") from e
         parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
         usage = data.get("usageMetadata", {})

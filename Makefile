@@ -1,4 +1,4 @@
-.PHONY: install sample data validate-data data-sample train prompt-ollama prompt-gemini compare test serve docker
+.PHONY: install sample data validate-data data-sample train prompt-ollama prompt-gemini prompt-gemini-zero compare test serve docker
 
 install:
 	pip install -e ".[dev]"
@@ -23,8 +23,11 @@ train:
 prompt-ollama:   ## prompting comparison, local model (resumable)
 	python -m complaint_intel.eval.run_prompting --backend ollama
 
-prompt-gemini:   ## prompting comparison, Gemini free tier (resumable; needs GEMINI_API_KEY)
-	python -m complaint_intel.eval.run_prompting --backend gemini
+prompt-gemini:   ## Gemini free tier, few-shot first (the stronger setup); resumable, needs GEMINI_API_KEY
+	python -m complaint_intel.eval.run_prompting --backend gemini --mode few
+
+prompt-gemini-zero:   ## Gemini zero-shot, after few-shot has finished (optional: may be dropped and noted)
+	python -m complaint_intel.eval.run_prompting --backend gemini --mode zero
 
 compare:   ## one results table + confusion matrices; picks the production router (ADR 007)
 	python -m complaint_intel.eval.compare

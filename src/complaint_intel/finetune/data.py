@@ -28,6 +28,9 @@ def balanced_sample(train: pd.DataFrame, cap: int = PER_CLASS_CAP, seed: int = S
     return pd.concat(parts).sample(frac=1, random_state=seed).reset_index(drop=True)
 
 
+SCRIPTS = ("train_encoder.py", "train_lora.py", "score_sample.py")
+
+
 def build_bundle(out_dir: Path = OUT_DIR) -> Path:
     train, val = load_split("train"), load_split("val")
     labels = sorted(train["product"].unique())
@@ -36,11 +39,17 @@ def build_bundle(out_dir: Path = OUT_DIR) -> Path:
     balanced_sample(train)[cols].to_parquet(out_dir / "ft_train.parquet", index=False)
     val.sample(n=min(VAL_SIZE, len(val)), random_state=SEED)[cols].to_parquet(out_dir / "ft_val.parquet", index=False)
     (out_dir / "labels.json").write_text(json.dumps(labels, indent=2))
-    for script in ("train_encoder.py", "train_lora.py"):
+    # The shared 2,000-complaint test sample, so Colab can score it on the GPU (finetune/score_sample.py).
+    from complaint_intel.models.prompting import SAMPLE_PATH, build_fixed_inputs
+
+    if not SAMPLE_PATH.exists():
+        build_fixed_inputs(train, load_split("test"))
+    pd.read_parquet(SAMPLE_PATH)[cols].to_parquet(out_dir / "test_sample.parquet", index=False)
+    for script in SCRIPTS:
         shutil.copy(Path(__file__).parent / script, out_dir / script)
     bundle = out_dir / "finetune_bundle.zip"
     with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as zf:
-        for name in ("ft_train.parquet", "ft_val.parquet", "labels.json", "train_encoder.py", "train_lora.py"):
+        for name in ("ft_train.parquet", "ft_val.parquet", "test_sample.parquet", "labels.json", *SCRIPTS):
             zf.write(out_dir / name, name)
     return bundle
 
