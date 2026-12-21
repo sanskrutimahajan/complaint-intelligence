@@ -42,13 +42,23 @@ class RiskConfig:
     flags: dict[str, str] = field(
         default_factory=lambda: {"older_american": "Older American", "servicemember": "Servicemember"}
     )
-    # Recall-first: flag if probability >= threshold.
+    # Flag if probability >= threshold. Used only until thresholds are tuned on validation data.
     default_threshold: float = 0.30
+    # Recall target per flag, used to pick each threshold on validation data (ADR 003).
+    # They differ because the text predicts the two tags with different skill, not because one
+    # risk matters more. Override with CI_TARGET_RECALL_<FLAG>, e.g. CI_TARGET_RECALL_SERVICEMEMBER=0.7.
+    target_recall: dict[str, float] = field(
+        default_factory=lambda: {
+            "older_american": float(os.environ.get("CI_TARGET_RECALL_OLDER_AMERICAN", 0.80)),
+            "servicemember": float(os.environ.get("CI_TARGET_RECALL_SERVICEMEMBER", 0.60)),
+        }
+    )
 
 
 @dataclass(frozen=True)
 class RoutingConfig:
     # Below this confidence the complaint goes to human review instead of auto-routing.
+    # Fixed at 0.60 by judgement; it has not been tuned (README limitations).
     min_confidence: float = float(os.environ.get("CI_MIN_CONFIDENCE", 0.60))
 
 

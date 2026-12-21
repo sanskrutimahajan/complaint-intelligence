@@ -26,3 +26,10 @@ def test_audit_queue_orders_risk_first_and_review_closes(tmp_path):
     assert reviewed["status"] == "reviewed" and reviewed["reviews"][0]["final_product"] == "Credit card"
     with pytest.raises(ValueError):
         log.review(a, "analyst1", "Credit card")
+
+
+@pytest.mark.parametrize("flag", ["older_american", "servicemember"])
+def test_single_flag_sends_confident_complaint_to_review(flag):
+    d = decide("Mortgage", 0.99, [flag], date(2026, 1, 1), min_confidence=0.6)
+    assert d.action == "human_review"
+    assert d.reasons == [f"risk flags: {flag}"]  # the flag is the only reason recorded

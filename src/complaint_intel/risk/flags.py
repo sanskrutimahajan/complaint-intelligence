@@ -18,6 +18,13 @@ from sklearn.pipeline import Pipeline
 from complaint_intel.config import RISK
 
 
+def threshold_for_recall(y: np.ndarray, scores: np.ndarray, target: float) -> float:
+    """Highest score threshold whose recall on (y, scores) is at least ``target``."""
+    _, recall, thr = precision_recall_curve(y, scores)
+    ok = [t for r, t in zip(recall[:-1], thr) if r >= target]
+    return float(max(ok)) if ok else float(thr.min())
+
+
 class RiskFlagger:
     def __init__(self, flags: Sequence[str] | None = None):
         self.flags = list(flags or RISK.flags.keys())
@@ -41,17 +48,16 @@ class RiskFlagger:
             self.models[flag] = self._pipeline().fit(list(texts), y)
         return self
 
-    def tune_thresholds(self, texts: Sequence[str], labels: dict[str, Sequence[int]], target_recall: float = 0.90) -> dict[str, float]:
-        """Pick the highest threshold that still reaches the target recall on validation data."""
+    def tune_thresholds(self, texts: Sequence[str], labels: dict[str, Sequence[int]],
+                        target_recall: dict[str, float] | None = None) -> dict[str, float]:
+        """Per flag, pick the highest threshold that still reaches that flag's recall target on validation data."""
+        targets = target_recall or RISK.target_recall
         for flag, model in self.models.items():
             y = np.asarray(labels[flag])
             if y.sum() == 0:
                 continue
             p = model.predict_proba(list(texts))[:, 1]
-            _, recall, thr = precision_recall_curve(y, p)
-            ok = [t for r, t in zip(recall[:-1], thr) if r >= target_recall]
-            if ok:
-                self.thresholds[flag] = float(max(ok))
+            self.thresholds[flag] = threshold_for_recall(y, p, targets[flag])
         return self.thresholds
 
     def score(self, texts: Sequence[str]) -> dict[str, np.ndarray]:

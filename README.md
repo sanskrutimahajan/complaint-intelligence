@@ -21,7 +21,7 @@ Complaint-handling and compliance teams at large US banks, card issuers and fint
 ## Solution
 
 - **Auto-routing:** reads the complaint text and predicts which of 11 product teams should handle it, with a confidence score.
-- **Risk flags:** detects older-American and servicemember complaints, with alert thresholds tuned to catch 90% of them on validation data.
+- **Risk flags:** gives older Americans and servicemembers added protection by sending their complaints to a person, never straight to a team.
 - **Human in the loop:** complaints the model is unsure about (below 60% confidence) or that carry a risk flag go to a review queue instead of being auto-routed.
 - **Audit trail:** every decision and every human correction is logged with the model, time and reasons.
 - **Model comparison:** measures whether fine-tuning a small model beats prompting a large one, on quality, risk recall, latency and cost.
@@ -30,7 +30,7 @@ Complaint-handling and compliance teams at large US banks, card issuers and fint
 
 1. **Data prep:** clean the complaint text, keep 2023–2025, and split by date. Train on older complaints and test on the newest.
 2. **Router:** predicts the product team and a confidence score. Every model shares one interface, so they're all evaluated the same way.
-3. **Risk flagger:** scores each complaint for escalation risk.
+3. **Risk flagger:** flags complaints from older Americans and servicemembers. In production this status comes from the bank's records, with the text model as a fallback.
 4. **Routing policy:** confident and unflagged complaints are auto-routed; everything else goes to the review queue. Each complaint gets a 15-day due date.
 5. **Service and audit log:** a FastAPI service handles routing, the queue and reviews, and every step is stored in a SQLite audit log.
 
@@ -51,18 +51,30 @@ In 2026 the CFPB stopped publishing complaint text. This project therefore uses 
 
 Scored on the 200K newest complaints, which the model never saw in training.
 
-| Approach | Macro-F1 | Risk recall | Auto-routed | p50 latency | Cost / 1,000 |
-|---|---|---|---|---|---|
-| TF-IDF + logistic regression | _pending_ | _pending_ | _pending_ | _pending_ | $0 |
-| Prompting a large model | Phase 2 | | | | |
-| Fine-tuned encoder | Phase 2 | | | | |
-| LoRA fine-tuned small LLM | Phase 2 | | | | |
+| Approach | Macro-F1 | Auto-routed (accuracy) | Review queue | Risk recall (OA / SM) | p50 / p95 latency | Cost / 1,000 |
+|---|---|---|---|---|---|---|
+| TF-IDF + logistic regression | 0.673 | 51.4% (90.3%) | 48.6% | 80% / 60% | 0.3 / 0.7 ms | $0 |
+| Prompting a large model | Phase 2 | | | | | |
+| Fine-tuned encoder | Phase 2 | | | | | |
+| LoRA fine-tuned small LLM | Phase 2 | | | | | |
+
+- **Overall:** 81.3% of complaints go to the right team. The strongest products are Credit reporting (0.89 F1) and Mortgage (0.87); the weakest is Debt or credit management (0.21), a small team whose complaints read like credit reporting.
+- **When it acts alone,** it's right 90.3% of the time (macro-F1 0.726). Everything else goes to a person.
+- **Risk flag skill (PR-AUC):** 0.31 for Older American and 0.25 for Servicemember, against base rates of 3.7% and 7.3%.
+
+## Risk flags
+
+Older Americans (62+) and servicemembers (including spouses and dependents) have extra legal protections, so a complaint flagged as theirs always goes to a person, never straight to a team.
+
+The CFPB's tags for these groups are optional boxes the consumer ticks; complaint text rarely mentions age or military service. Catching 90% of tagged complaints from text alone would send 71% of all complaints to review. The flags therefore use per-flag recall targets of **80% for Older American and 60% for Servicemember**, chosen on validation data. The servicemember target is lower because text is a weaker signal for that status, not because that risk matters less.
+
+**The real fix is better data, not a better text model.** Banks already hold this status in their own records, so production would look it up and use the text model only as a fallback. With perfect status data the review queue would fall from 47% to about 23% (an optimistic upper bound). See [ADR 003](docs/decisions/003-risk-flag-targets.md).
 
 ## Key design decisions
 
 - **Split by date, not at random.** The model is always tested on complaints newer than anything it learned from, as it would be in real use.
-- **Risk flags favour recall.** A missed escalation costs more than an extra human review, so thresholds are set on validation data to catch 90% of risky complaints. Test-set recall is reported separately.
-- **Uncertain means human.** Below 60% confidence, a complaint is never auto-routed.
+- **Risk thresholds chosen on validation, per flag.** Each flag's threshold is set to reach its recall target on validation data; the test set is scored once with everything fixed. See [ADR 003](docs/decisions/003-risk-flag-targets.md).
+- **Uncertain means human.** Below 60% confidence, a complaint is never auto-routed. The auto-route metric uses the same policy code as the live service.
 - **One label set across a CFPB rename.** In Aug 2023 the CFPB renamed several products; old names are mapped to current ones. See [ADR 002](docs/decisions/002-product-labels.md).
 - **Duplicates removed.** 1.1M copy-pasted template complaints are dropped, so the test set has no copies of training complaints.
 
@@ -82,6 +94,10 @@ No time for the full download? Run `make sample && make data-sample && make trai
 
 - The data comes from a third-party mirror and ends in Dec 2025. Behaviour on newer complaints is untested.
 - Only two risk types are covered, because those are the only ones the CFPB tags.
+- Risk tags are optional and self-reported, so labels are noisy: an untagged complaint can still come from an older customer or a servicemember. Measured precision is a lower bound.
+- The text flags miss about 20% of tagged older-American and 40% of tagged servicemember complaints; production relies on the bank's records to close that gap.
+- The 60% confidence threshold was fixed by judgement, not tuned.
+- The record-lookup result (23% review queue) is an optimistic upper bound: real bank records would flag more customers than the self-reported tags.
 - Near-duplicate templates (copies with small edits) are not removed.
 - Only complaints whose consumers agreed to publish their story are included.
 

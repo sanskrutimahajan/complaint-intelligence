@@ -5,7 +5,15 @@ import time
 from typing import Callable, Sequence
 
 import numpy as np
-from sklearn.metrics import classification_report, confusion_matrix, f1_score, precision_score, recall_score
+from sklearn.metrics import (
+    average_precision_score,
+    classification_report,
+    confusion_matrix,
+    f1_score,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+)
 
 
 def routing_metrics(y_true: Sequence[str], y_pred: Sequence[str], labels: Sequence[str]) -> dict:
@@ -19,24 +27,53 @@ def routing_metrics(y_true: Sequence[str], y_pred: Sequence[str], labels: Sequen
     }
 
 
-def risk_metrics(y_true: Sequence[int], y_pred: Sequence[int]) -> dict:
-    return {
-        "recall": float(recall_score(y_true, y_pred, zero_division=0)),
-        "precision": float(precision_score(y_true, y_pred, zero_division=0)),
-        "positives": int(np.sum(y_true)),
+def risk_metrics(y_true: Sequence[int], y_pred: Sequence[int], scores: Sequence[float] | None = None) -> dict:
+    """Recall and precision at the chosen threshold; PR-AUC and ROC-AUC (threshold-free skill) if scores are given.
+
+    PR-AUC is the more telling skill measure for rare flags: a random model scores the base rate.
+    """
+    y = np.asarray(y_true)
+    out = {
+        "recall": float(recall_score(y, y_pred, zero_division=0)),
+        "precision": float(precision_score(y, y_pred, zero_division=0)),
+        "flag_rate": float(np.mean(y_pred)),
+        "positives": int(y.sum()),
+        "base_rate": float(y.mean()) if len(y) else 0.0,
     }
+    if scores is not None and 0 < y.sum() < len(y):
+        out["pr_auc"] = float(average_precision_score(y, scores))
+        out["roc_auc"] = float(roc_auc_score(y, scores))
+    return out
 
+def auto_route_metrics(y_true: Sequence[str], y_pred: Sequence[str], confidence: np.ndarray,
+                       risk_flags: Sequence[Sequence[str]], min_confidence: float) -> dict:
+    """What the routing policy actually does: share auto-routed, its accuracy, and why the rest go to review.
 
-def auto_route_metrics(y_true: Sequence[str], y_pred: Sequence[str], confidence: np.ndarray, min_confidence: float) -> dict:
-    """Share of complaints routed automatically at a threshold, and accuracy on that share."""
-    mask = confidence >= min_confidence
-    yt, yp = np.asarray(y_true)[mask], np.asarray(y_pred)[mask]
+    Uses the same ``decide`` function as the live service, so a complaint counts as auto-routed only
+    if it is confident AND has no risk flag. (An earlier version ignored flags and overstated the share.)
+    """
+    from complaint_intel.service.decision import decide
+
+    actions = [decide(p, float(c), list(f), min_confidence=min_confidence).action
+               for p, c, f in zip(y_pred, confidence, risk_flags)]
+    auto = np.asarray(actions) == "auto_route"
+    low_conf = np.asarray(confidence) < min_confidence
+    flagged = np.asarray([len(f) > 0 for f in risk_flags], dtype=bool)
+    yt, yp = np.asarray(y_true)[auto], np.asarray(y_pred)[auto]
     return {
         "min_confidence": min_confidence,
-        "auto_route_share": float(mask.mean()) if len(mask) else 0.0,
-        "auto_route_accuracy": float(np.mean(yt == yp)) if mask.any() else 0.0,
+        "auto_route_share": float(auto.mean()) if len(auto) else 0.0,
+        "auto_route_accuracy": float(np.mean(yt == yp)) if auto.any() else 0.0,
+        # Macro-F1 on the auto-routed slice, over the products that actually occur in it.
+        "auto_route_macro_f1": float(f1_score(yt, yp, labels=sorted(set(yt)), average="macro", zero_division=0))
+        if auto.any() else 0.0,
+        "review_share": float(1 - auto.mean()) if len(auto) else 0.0,
+        "review_reasons": {
+            "low_confidence_only": float((low_conf & ~flagged).mean()),
+            "risk_flag_only": float((~low_conf & flagged).mean()),
+            "both": float((low_conf & flagged).mean()),
+        },
     }
-
 
 def latency_ms(fn: Callable[[list[str]], object], texts: Sequence[str], n: int = 200) -> dict:
     """Per-complaint latency, one text at a time (how a live service sees it)."""
