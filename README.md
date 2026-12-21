@@ -75,7 +75,7 @@ Every approach is scored on the same fixed random sample of 2,000 test complaint
 
 | Approach | Macro-F1 | Accuracy | Unparseable | p50 / p95 latency | Measured on | Cost / 1,000 | Est. paid cost / 1,000 |
 |---|---|---|---|---|---|---|---|
-| TF-IDF + logistic regression | 0.662 (95% CI 0.619–0.699) | 81.0% | 0% | 0.4 / 0.7 ms | Mac CPU (Apple silicon) | $0 | $0 |
+| TF-IDF + logistic regression | 0.662 (95% CI 0.619–0.699) | 81.0% | 0% | 0.3 / 0.6 ms | Mac CPU (Apple silicon) | $0 | $0 |
 | Ollama qwen2.5 7B, zero-shot (local) | 0.560 (95% CI 0.527–0.592) | 77.0% | 0% | 5,141 / 15,221 ms | Mac, local Ollama | $0 | n/a (local) |
 | Ollama qwen2.5 7B, few-shot (local) | 0.592 (95% CI 0.550–0.627) | 78.4% | 0% | 5,064 / 13,706 ms | Mac, local Ollama | $0 | n/a (local) |
 | Gemini 3.5 Flash-Lite, few-shot (free tier) | _running: 275 of 2,000_ | | | | Google API | $0 | _estimate_ |
@@ -114,7 +114,7 @@ Older Americans (62+) and servicemembers (including spouses and dependents) have
 
 The CFPB's tags for these groups are optional boxes the consumer ticks; complaint text rarely mentions age or military service. Catching 90% of tagged complaints from text alone would send 71% of all complaints to review. The flags therefore use per-flag recall targets of **80% for Older American and 60% for Servicemember**, chosen on validation data. The servicemember target is lower because text is a weaker signal for that status, not because that risk matters less.
 
-**The real fix is better data, not a better text model.** Banks already hold this status in their own records, so production would look it up and use the text model only as a fallback. With perfect status data the review queue would fall from 47% to about 23% (an optimistic upper bound). See [ADR 003](docs/decisions/003-risk-flag-targets.md).
+**The real fix is better data, not a better text model.** Banks already hold this status in their own records, so production would look it up and use the text model only as a fallback. With perfect status data, the v0.1 review queue would fall from 47% to about 23%. For v0.2, the model in service, it would fall only from 76% to about 68%: its stricter confidence threshold, not the flags, now sends most complaints to review. Both are optimistic upper bounds. See [ADR 003](docs/decisions/003-risk-flag-targets.md).
 
 ## Key design decisions
 
@@ -219,7 +219,7 @@ What a bank's security and compliance review would ask for first, and where it s
 - Gemini runs on the free tier. Google does not publish a fixed free-tier daily limit: limits are per Google Cloud project (not per key), "not guaranteed", and shown per project at [aistudio.google.com/rate-limit](https://aistudio.google.com/rate-limit). Daily quotas reset at midnight Pacific time (1:30 pm IST). This project's page shows 15 requests a minute, 250K input tokens a minute and 500 requests a day for Gemini 3.5 Flash-Lite. The first day used 497 of the 500 requests for 475 saved answers (200 zero-shot, 275 few-shot) and one key test. The other 21 or so went on retries: the run hit the 15-a-minute limit, and one request was lost to a dropped connection. Planning uses about 475 answers a day, so few-shot needs about 4 more daily runs to reach 2,000. Every run now logs its requests next to its answers (`make gemini-usage`), so the real allowance is measured rather than assumed. If daily runs become a burden, few-shot stops at 1,000 complaints and is compared on those 1,000, with wider intervals.
 - Every answer can cost more than one request: a retry after an invalid answer, and backoff retries after a 429, a 5xx or a dropped connection. Whether Google counts a rejected (429) request against the daily quota is not documented, so the run log counts those separately.
 - Gemini zero-shot is reported on 200 complaints only, in its own table (see Model comparison). Only one hosted model was tested.
-- About 300 Gemini answers cached before a timing fix included the free-tier pacing wait in their latency. Their answers count toward quality, but they are left out of the latency figures.
+- The first 400 Gemini answers (all 200 zero-shot, the first 200 few-shot) were cached before a timing fix and included the free-tier pacing wait in their latency. Their answers count toward quality, but they are left out of the latency figures.
 - The Gemini paid-tier cost is an estimate from token counts and published prices, not a billed amount.
 - Free-tier Gemini requests may be used by Google to improve its products. That is acceptable here only because CFPB narratives are public. Never send non-public complaint data through the free tier; use the local Ollama path or a paid, no-training agreement.
 
@@ -230,7 +230,7 @@ What a bank's security and compliance review would ask for first, and where it s
 - At the 95% target about 76% of complaints go to review. A threshold per product or a stronger model would lower that; neither is done yet.
 - Every complaint with text came in via the web, so nothing here shows how the model does on phone or mail complaints.
 - The prompting models' self-reported confidence is not calibrated; only TF-IDF is calibrated so far (the encoder and LoRA wait for their Colab runs).
-- The record-lookup result (23% review queue) is an optimistic upper bound: real bank records would flag more customers than the self-reported tags.
+- The record-lookup results (23% review queue for v0.1, 68% for v0.2) are optimistic upper bounds: real bank records would flag more customers than the self-reported tags.
 - Near-duplicate templates (copies with small edits) are not removed.
 - The service stores complaint text, redacted and encrypted, so reviewers can read it. A bank might store a reference to its own complaint record instead.
 - Redaction recall is measured on synthetic complaints written from templates; real complaints are messier, and a bank would check recall on a labelled sample of its own. On real CFPB text most name finds are false alarms (mostly company names), at a routing cost of about one complaint in 3,000.

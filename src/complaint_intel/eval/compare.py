@@ -215,7 +215,7 @@ def to_markdown(rows: list[Row], decision: dict) -> str:
         out.append(f"| {r.name} | {r.macro_f1:.3f}{ci} | {r.accuracy:.1%} | {_fmt(r.p95_ms, '.1f')} ms | {r.measured_on} | "
                    f"${r.paid_cost_per_1k_usd:.2f} | {r.unparseable_rate:.1%} | {'yes' if r.eligible else 'no: ' + r.why_not} |")
     pick = next((r.name for r in rows if r.key == decision.get("model")), "none yet")
-    out += ["", f"Production router: **{pick}**. {decision['reason']}.",
+    out += ["", f"Production router: **{pick}**. {decision['reason'][:1].upper() + decision['reason'][1:]}.",
             "", "Latency is per complaint, one at a time, on the hardware shown. Models over the latency budget are "
             "excluded for speed on that hardware, not for quality: their macro-F1 is still reported."]
     return "\n".join(out)
