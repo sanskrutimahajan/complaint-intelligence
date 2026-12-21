@@ -189,3 +189,16 @@ describe("ReviewDesk", () => {
     expect(await screen.findByText("No complaints waiting for review.")).toBeInTheDocument();
   });
 });
+
+describe("RedactedText", () => {
+  it("shows each placeholder as a labelled chip and leaves the rest as text", async () => {
+    const { RedactedText, splitRedactions, redactionSummary } = await import("./RedactedText");
+    expect(splitRedactions("Card [CARD_NUMBER] and [REDACTED].")).toEqual(["Card ", { type: "CARD_NUMBER" }, " and ", { type: "REDACTED" }, "."]);
+    render(<p data-testid="t"><RedactedText text="My SSN [SSN] was printed; call [PHONE]. [NOT_A_TYPE] stays." /></p>);
+    expect(screen.getByRole("img", { name: "SSN removed" })).toHaveTextContent("SSN");
+    expect(screen.getByRole("img", { name: "phone removed" })).toBeInTheDocument();
+    expect(screen.getByTestId("t")).toHaveTextContent("[NOT_A_TYPE] stays.");
+    expect(redactionSummary({ CARD_NUMBER: 2, SSN: 1 })).toBe("2 card numbers, 1 SSN removed");
+    expect(redactionSummary({})).toBeNull();
+  });
+});

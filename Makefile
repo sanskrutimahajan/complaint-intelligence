@@ -1,7 +1,18 @@
-.PHONY: install sample data validate-data data-sample train calibrate calibrate-encoder calibrate-lora prompt-ollama prompt-gemini prompt-gemini-zero compare test serve dashboard dashboard-install dashboard-test dashboard-e2e seed demo-reset docker
+.PHONY: install sample data validate-data data-sample train calibrate calibrate-encoder calibrate-lora prompt-ollama prompt-gemini prompt-gemini-zero compare test serve dashboard dashboard-install dashboard-test dashboard-e2e seed demo-reset spacy-models redaction-report docker
+
+SPACY_MODELS_URL = https://github.com/explosion/spacy-models/releases/download
+SPACY_VERSION = 3.8.0
 
 install:
 	pip install -e ".[dev]"
+	$(MAKE) spacy-models
+
+spacy-models:   ## spaCy English models for redaction: small (tests, CI) and large (the service). Never fetched at run time.
+	pip install "$(SPACY_MODELS_URL)/en_core_web_sm-$(SPACY_VERSION)/en_core_web_sm-$(SPACY_VERSION)-py3-none-any.whl" \
+	            "$(SPACY_MODELS_URL)/en_core_web_lg-$(SPACY_VERSION)/en_core_web_lg-$(SPACY_VERSION)-py3-none-any.whl"
+
+redaction-report:   ## recall per type and precision on the synthetic PII complaints, both spaCy models; fails below 100% card/SSN recall
+	python -m complaint_intel.privacy.evaluate
 
 sample:
 	python scripts/make_sample.py

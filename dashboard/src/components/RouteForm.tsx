@@ -5,6 +5,7 @@ import { type Api, ApiError, api as defaultApi } from "@/lib/api";
 import type { PreviewResult } from "@/lib/types";
 import { flagLabel, formatConfidence, formatDay, whyHere } from "@/lib/desk";
 import examples from "@/data/examples.json";
+import { RedactedText, redactionSummary } from "./RedactedText";
 
 /** Paste a complaint and see where the router would send it, and why. Uses the same model and rules as live
  * traffic, but stores nothing: live complaints only arrive from the intake service (ADR 010). */
@@ -102,6 +103,15 @@ export function RouteForm({ client = defaultApi }: { client?: Api }) {
             <div>
               <dt className="text-sm text-ink-muted">Response would be due</dt>
               <dd>{formatDay(result.due_date)}</dd>
+            </div>
+            <div>
+              <dt className="text-sm text-ink-muted">What the service would keep</dt>
+              <dd>
+                <p className="text-sm">{redactionSummary(result.redacted) ?? "No personal details found."}</p>
+                <p className="mt-1 max-h-48 overflow-y-auto rounded-[6px] border border-rule-soft bg-paper p-3 font-serif text-[15px] leading-[1.55]" data-testid="redacted-text">
+                  <RedactedText text={result.redacted_text} />
+                </p>
+              </dd>
             </div>
             <p className="text-sm text-ink-muted">Nothing was saved. This complaint is not in the queue or the audit log.</p>
           </dl>

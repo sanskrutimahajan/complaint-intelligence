@@ -111,6 +111,7 @@ The CFPB's tags for these groups are optional boxes the consumer ticks; complain
 - **Uncertain means human, with a stated meaning.** Confidence is calibrated on one half of validation, and the threshold is tuned on the other: the lowest one where auto-routed complaints are at least 95% right (bootstrap lower bound) and every product at least 85%. The auto-route metric uses the same policy code as the live service. See [ADR 009](docs/decisions/009-calibrated-confidence.md).
 - **One label set across a CFPB rename.** In Aug 2023 the CFPB renamed several products; old names are mapped to current ones. See [ADR 002](docs/decisions/002-product-labels.md).
 - **Signed in, by role, and every view logged.** Analysts, supervisors and auditors sign in; one permission table decides what each may do, and only the bank's intake system may send complaints in. The session lives in an httpOnly cookie with CSRF protection, sign-out ends it on the server, and every view of complaint text is recorded in an access log. See [ADR 010](docs/decisions/010-sign-in-and-roles.md).
+- **Personal details removed on the way in.** Card numbers, SSNs, account and routing numbers, phones, emails, names and street addresses become typed placeholders such as `[CARD_NUMBER]` before anything is stored or scored; the original text is never kept. Cards and SSNs are found by checked patterns (Luhn, SSA ranges), and CI fails if their recall on synthetic complaints drops below 100%. See [ADR 011](docs/decisions/011-personal-data.md).
 - **Duplicates removed.** 1.1M copy-pasted template complaints are dropped, so the test set has no copies of training complaints.
 
 ## Dashboard
@@ -150,7 +151,7 @@ The demo moves each test complaint's date received into the last three weeks, so
 ## Getting started
 
 ```bash
-make install        # install dependencies
+make install        # install dependencies and the spaCy models used for redaction
 make data           # download the data (~1 GB) and prepare splits
 make train          # train and evaluate, log to MLflow (v0.1)
 make calibrate      # calibrate confidence, tune the threshold on validation (v0.2, used by the service)
@@ -182,7 +183,8 @@ No time for the full download? Run `make sample && make data-sample && make trai
 - The prompting models' self-reported confidence is not calibrated; only TF-IDF is calibrated so far (the encoder and LoRA wait for their Colab runs).
 - The record-lookup result (23% review queue) is an optimistic upper bound: real bank records would flag more customers than the self-reported tags.
 - Near-duplicate templates (copies with small edits) are not removed.
-- The service stores complaint text so reviewers can read it. A bank would store a reference to its own complaint record instead; keeping the text is acceptable here only because CFPB narratives are public and redacted.
+- The service stores complaint text, redacted, so reviewers can read it. A bank might store a reference to its own complaint record instead.
+- Redaction recall is measured on synthetic complaints written from templates; real complaints are messier, and a bank would check recall on a labelled sample of its own. On real CFPB text most name finds are false alarms (mostly company names), at a routing cost of about one complaint in 3,000.
 - Sign-in uses passwords kept by the service. A bank would use its own single sign-on with MFA; the roles, permission table and access log would stay as they are.
 - Complaints are not assigned to analysts, so every analyst sees the whole queue.
 - Only complaints whose consumers agreed to publish their story are included.

@@ -3,6 +3,11 @@ on: [push, pull_request]
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      # Redaction uses spaCy's small model in CI (the service uses the large one). Card and SSN finding is
+      # pattern-based, so the redaction gate holds with either (ADR 011).
+      CI_SPACY_MODEL: en_core_web_sm
+      SPACY_WHEEL: en_core_web_sm-3.8.0-py3-none-any.whl
     strategy:
       matrix:
         python-version: ["3.10", "3.12"]
@@ -12,6 +17,19 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
+      - name: Cache the spaCy model
+        uses: actions/cache@v6
+        with:
+          path: ~/spacy-models
+          key: spacy-${{ env.SPACY_WHEEL }}
+      - name: Install the spaCy model
+        run: |
+          mkdir -p ~/spacy-models
+          test -f ~/spacy-models/$SPACY_WHEEL || curl -sSfL -o ~/spacy-models/$SPACY_WHEEL \
+            https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/$SPACY_WHEEL
+          pip install ~/spacy-models/$SPACY_WHEEL
+      - name: Redaction gate (card and SSN recall must be 100%)
+        run: python -m complaint_intel.privacy.evaluate --models en_core_web_sm
       - run: pytest -q
   dashboard:
     runs-on: ubuntu-latest

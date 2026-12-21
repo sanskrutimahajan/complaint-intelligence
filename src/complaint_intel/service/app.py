@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 from complaint_intel import __version__
 from complaint_intel.config import AUTH, DEMO_USERS, PATHS, RISK, ROUTING, _min_confidence, load_routing_policy
 from complaint_intel.data.prepare import clean_text
+from complaint_intel.privacy.redact import Redactor, get_redactor, model_input
 from complaint_intel.data.schema import CHANNELS
 from complaint_intel.models.calibration import CalibratedRouter
 from complaint_intel.models.tfidf import TfidfRouter
@@ -90,10 +91,24 @@ class Services:
             self.flagger = RiskFlagger.load(PATHS.artifacts_dir / "risk_flagger.joblib")
             metrics_path = PATHS.artifacts_dir / "metrics_tfidf.json"
         self.min_confidence = _min_confidence()  # env override, else the policy's, else 0.60
+        # Loaded before anything can be stored: if redaction can't run, the service doesn't start (ADR 011).
+        self.redactor: Redactor = _load_redactor()
         self.audit = AuditLog(PATHS.audit_db)
         self.auth = AuthStore(PATHS.audit_db)
         self.auth.ensure_demo_users(os.environ)
         self.model_info = _model_info(self.router, model_path, metrics_path, self.min_confidence, policy)
+
+
+def _load_redactor() -> Redactor:
+    from complaint_intel.config import REDACTION
+
+    try:
+        return get_redactor(REDACTION.spacy_model)
+    except OSError as e:  # spaCy model not installed
+        raise RuntimeError(
+            f"Redaction needs the spaCy model {REDACTION.spacy_model!r}, which isn't installed. Install it with "
+            "`make spacy-models` (or set CI_SPACY_MODEL=en_core_web_sm). The service won't run without "
+            "redaction.") from e
 
 
 def _read_json(path):
@@ -238,8 +253,20 @@ _PUBLIC = ("complaint_id", "product", "confidence", "runner_up", "runner_up_conf
            "action", "reasons", "due_date")
 
 
-def _predict(s: Services, text: str, received: date | None) -> dict:
-    text = clean_text(text)
+def _protect(s: Services, raw: str) -> tuple[str, dict[str, int]]:
+    """The first thing done to any text that comes in: personal details become typed placeholders.
+    Only the result is stored, shown or given to a model; the original is never kept (ADR 011)."""
+    finds = s.redactor.find(raw)
+    counts: dict[str, int] = {}
+    for f in finds:
+        counts[f.type] = counts.get(f.type, 0) + 1
+    return clean_text(s.redactor.redact(raw)), counts
+
+
+def _predict(s: Services, safe_text: str, received: date | None) -> dict:
+    """Score text that has already been through ``_protect``. Models get the typed placeholders collapsed
+    to [REDACTED], the token they were trained on."""
+    text = model_input(safe_text)
     proba = s.router.predict_proba([text])[0]
     first, second = np.argsort(proba)[::-1][:2]
     scores = {f: float(v[0]) for f, v in s.flagger.score([text]).items()}
@@ -256,8 +283,9 @@ def route(c: ComplaintIn, request: Request, caller: str = Depends(intake_only),
     """Route a complaint (intake service only). Idempotent per complaint ID: sending the same complaint
     again returns its existing decision (``duplicate: true``) instead of logging a second one, so client
     retries and re-run seed scripts never create duplicates. The same ID with different text is a 409."""
+    safe, redacted = _protect(s, c.text)
     try:
-        is_new = s.audit.store_complaint(c.complaint_id, c.text,
+        is_new = s.audit.store_complaint(c.complaint_id, safe,
                                          c.date_received.isoformat() if c.date_received else None, c.channel)
     except ValueError as e:
         raise HTTPException(409, str(e))
@@ -266,13 +294,15 @@ def route(c: ComplaintIn, request: Request, caller: str = Depends(intake_only),
     if not is_new:
         existing = s.audit.latest_decision_for(c.complaint_id)
         if existing is not None:
-            return {"decision_id": existing["id"], "duplicate": True, **{k: existing.get(k) for k in _PUBLIC}}
+            return {"decision_id": existing["id"], "duplicate": True, "redacted": redacted,
+                    **{k: existing.get(k) for k in _PUBLIC}}
 
-    p = _predict(s, c.text, c.date_received)
+    p = _predict(s, safe, c.date_received)
     d = p["decision"]
     decision_id = s.audit.record(c.complaint_id, s.router.name, d, s.model_info["version"],
                                  p["runner_up"], p["runner_up_confidence"], p["risk_scores"])
-    return {"decision_id": decision_id, "duplicate": False, "complaint_id": c.complaint_id, **d.__dict__,
+    return {"decision_id": decision_id, "duplicate": False, "complaint_id": c.complaint_id, "redacted": redacted,
+            **d.__dict__,
             "runner_up": p["runner_up"], "runner_up_confidence": p["runner_up_confidence"],
             "risk_scores": p["risk_scores"]}
 
@@ -281,10 +311,12 @@ def route(c: ComplaintIn, request: Request, caller: str = Depends(intake_only),
 def route_preview(c: PreviewIn, user: User = Depends(allow("route_preview")),
                   s: Services = Depends(get_services)) -> dict:
     """What the router would decide for this text. Stores nothing: no complaint, no decision, no queue item.
-    Lets reviewers try the model without the intake service's right to create records."""
-    p = _predict(s, c.text, c.date_received)
+    Lets reviewers try the model without the intake service's right to create records. Shows the text as
+    the service would keep it, after redaction."""
+    safe, redacted = _protect(s, c.text)
+    p = _predict(s, safe, c.date_received)
     return {**p["decision"].__dict__, "runner_up": p["runner_up"], "runner_up_confidence": p["runner_up_confidence"],
-            "risk_scores": p["risk_scores"], "stored": False}
+            "risk_scores": p["risk_scores"], "stored": False, "redacted_text": safe, "redacted": redacted}
 
 
 @app.get("/queue")
@@ -319,7 +351,8 @@ def review(decision_id: int, r: ReviewIn, user: User = Depends(allow("review")),
     if r.final_product not in s.router.classes_:
         raise HTTPException(422, f"Unknown product. Choose one of: {s.router.classes_}")
     try:
-        return s.audit.review(decision_id, user.display_name, r.final_product, r.note, reviewer_username=user.username)
+        note = _protect(s, r.note)[0] if r.note else r.note  # notes are free text too
+        return s.audit.review(decision_id, user.display_name, r.final_product, note, reviewer_username=user.username)
     except KeyError:
         raise HTTPException(404, "Decision not found")
     except ValueError as e:

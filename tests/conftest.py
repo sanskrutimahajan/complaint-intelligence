@@ -19,6 +19,8 @@ os.environ["CI_SAMPLE_CSV"] = str(ROOT / "data" / "sample" / "complaints_sample.
 # The synthetic sample has its own dates: use the relative "last N years" window, not the fixed real-data one.
 os.environ["CI_DATE_MIN"] = ""
 os.environ["CI_DATE_MAX"] = ""
+# Redaction (ADR 011): the small spaCy model in tests and CI; production uses the large one.
+os.environ["CI_SPACY_MODEL"] = "en_core_web_sm"
 # Sign-in (ADR 010): test-only secrets, never real ones. A high rate limit so the suite isn't throttled;
 # the rate-limit test builds its own store with a low one.
 os.environ["AUTH_SECRET"] = "test-secret-" + "x" * 40

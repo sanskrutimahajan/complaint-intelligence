@@ -173,6 +173,15 @@ class AuthConfig:
     trusted_proxies: str = os.environ.get("AUTH_TRUSTED_PROXIES", "127.0.0.1/32,::1/128")
 
 
+@dataclass(frozen=True)
+class RedactionConfig:
+    """Personal-data redaction (ADR 011). The spaCy model only affects name finding; cards, SSNs, account
+    and routing numbers, phones, emails and addresses are found by patterns either way."""
+
+    # Large model in production (better name recall); CI and tests set CI_SPACY_MODEL=en_core_web_sm.
+    spacy_model: str = os.environ.get("CI_SPACY_MODEL", "en_core_web_lg")
+
+
 # One demo account per role. Passwords come from the environment (DEMO_<ROLE>_PASSWORD); an account is
 # created only if its password is set. Nobody can create accounts through the API.
 DEMO_USERS = {
@@ -188,3 +197,4 @@ ROUTING = RoutingConfig()
 SELECTION = SelectionConfig()
 PROMPTING = PromptingConfig()
 AUTH = AuthConfig()
+REDACTION = RedactionConfig()

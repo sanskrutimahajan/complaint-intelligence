@@ -122,7 +122,13 @@ export interface RouteResult {
 }
 
 /** What the router would decide for pasted text (`POST /route/preview`). Nothing is stored. */
-export type PreviewResult = Omit<RouteResult, "decision_id" | "duplicate" | "complaint_id"> & { stored: false };
+export type PreviewResult = Omit<RouteResult, "decision_id" | "duplicate" | "complaint_id"> & {
+  stored: false;
+  /** The text as the service would keep it: personal details replaced by placeholders (ADR 011). */
+  redacted_text: string;
+  /** How many of each type were removed, e.g. {"CARD_NUMBER": 1}. */
+  redacted: Record<string, number>;
+};
 
 export type Role = "analyst" | "supervisor" | "auditor";
 
