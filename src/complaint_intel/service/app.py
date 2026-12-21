@@ -2,33 +2,50 @@
 
 Run:
     uvicorn complaint_intel.service.app:app --reload
+
+The complaints desk (dashboard/) calls this API from the browser, so CORS is open to the dashboard's origin
+only: ``DASHBOARD_ORIGIN`` (default http://localhost:3000), comma-separated for more than one.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 from datetime import date, datetime, timezone
 from functools import lru_cache
+from typing import Literal
 
-from fastapi import Depends, FastAPI, HTTPException
+import numpy as np
+from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from complaint_intel import __version__
 from complaint_intel.config import PATHS, RISK, ROUTING
 from complaint_intel.data.prepare import clean_text
-from complaint_intel.models.base import predict
 from complaint_intel.models.tfidf import TfidfRouter
 from complaint_intel.risk.flags import RiskFlagger
 from complaint_intel.service.audit import AuditLog
 from complaint_intel.service.decision import RESPONSE_DAYS, decide
 
 app = FastAPI(title="Complaint Intelligence Service", version=__version__)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in os.environ.get("DASHBOARD_ORIGIN", "http://localhost:3000").split(",") if o.strip()],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+)
+
+# How the desk names models in plain sentences ("Routed by the TF-IDF model (v0.1)").
+DISPLAY_NAMES = {"tfidf_logreg": "TF-IDF model"}
 
 
 class ComplaintIn(BaseModel):
     complaint_id: str = Field(..., examples=["C-1001"])
     text: str = Field(..., min_length=20, max_length=20_000)
     date_received: date | None = None
+    channel: str | None = Field(None, max_length=40, examples=["Web"])
 
 
 class ReviewIn(BaseModel):
@@ -53,11 +70,13 @@ def _read_json(path):
 
 
 def _model_info(router, model_path) -> dict:
-    """What the service runs: name, a content hash as the version, and its scores if they were recorded."""
+    """What the service runs: name, release version, a content fingerprint, and its scores if recorded."""
     test = _read_json(PATHS.artifacts_dir / "metrics_tfidf.json") or {}
     return {
         "name": router.name,
-        "version": hashlib.sha256(model_path.read_bytes()).hexdigest()[:12],
+        "display_name": DISPLAY_NAMES.get(router.name, router.name),
+        "version": ".".join(__version__.split(".")[:2]),  # release shown to people, e.g. "0.1"
+        "fingerprint": hashlib.sha256(model_path.read_bytes()).hexdigest()[:12],  # exact model file
         "trained_at": datetime.fromtimestamp(model_path.stat().st_mtime, timezone.utc).isoformat(timespec="seconds"),
         "test_macro_f1": test.get("routing", {}).get("macro_f1"),
         "test_accuracy": test.get("routing", {}).get("accuracy"),
@@ -77,35 +96,44 @@ def healthz() -> dict:
     return {"status": "ok", "version": __version__}
 
 
+_PUBLIC = ("complaint_id", "product", "confidence", "runner_up", "runner_up_confidence", "risk_flags", "risk_scores",
+           "action", "reasons", "due_date")
+
+
 @app.post("/route")
 def route(c: ComplaintIn, s: Services = Depends(get_services)) -> dict:
     """Route a complaint. Idempotent per complaint ID: sending the same complaint again returns its
     existing decision (``duplicate: true``) instead of logging a second one, so client retries and
     re-run seed scripts never create duplicates. The same ID with different text is a 409."""
     try:
-        is_new = s.audit.store_complaint(c.complaint_id, c.text, c.date_received.isoformat() if c.date_received else None)
+        is_new = s.audit.store_complaint(c.complaint_id, c.text,
+                                         c.date_received.isoformat() if c.date_received else None, c.channel)
     except ValueError as e:
         raise HTTPException(409, str(e))
     if not is_new:
         existing = s.audit.latest_decision_for(c.complaint_id)
         if existing is not None:
-            return {"decision_id": existing["id"], "duplicate": True, **_public(existing)}
+            return {"decision_id": existing["id"], "duplicate": True, **{k: existing.get(k) for k in _PUBLIC}}
+
     text = clean_text(c.text)
-    [product], [conf] = predict(s.router, [text])
-    [flags] = s.flagger.flag([text])
-    d = decide(product, float(conf), flags, c.date_received)
-    decision_id = s.audit.record(c.complaint_id, s.router.name, d)
-    return {"decision_id": decision_id, "duplicate": False, "complaint_id": c.complaint_id, **d.__dict__}
-
-
-def _public(d: dict) -> dict:
-    keys = ("complaint_id", "product", "confidence", "risk_flags", "action", "reasons", "due_date")
-    return {k: d[k] for k in keys}
+    proba = s.router.predict_proba([text])[0]
+    first, second = np.argsort(proba)[::-1][:2]
+    scores = {f: float(v[0]) for f, v in s.flagger.score([text]).items()}
+    flags = [f for f, v in scores.items() if v >= s.flagger.thresholds[f]]
+    d = decide(s.router.classes_[first], float(proba[first]), flags, c.date_received)
+    runner_up, runner_up_conf = s.router.classes_[second], round(float(proba[second]), 4)
+    risk_scores = {f: {"score": round(v, 4), "threshold": round(float(s.flagger.thresholds[f]), 4)}
+                   for f, v in scores.items()}
+    decision_id = s.audit.record(c.complaint_id, s.router.name, d, s.model_info["version"],
+                                 runner_up, runner_up_conf, risk_scores)
+    return {"decision_id": decision_id, "duplicate": False, "complaint_id": c.complaint_id, **d.__dict__,
+            "runner_up": runner_up, "runner_up_confidence": runner_up_conf, "risk_scores": risk_scores}
 
 
 @app.get("/queue")
 def queue(s: Services = Depends(get_services)) -> list[dict]:
-    """Pending reviews with what a reviewer needs: text, dates, days left, confidence, flags and reasons."""
+    """Complaints waiting for a reviewer, with what a reviewer needs (text, dates, days left, product,
+    confidence, runner-up, risk flags with scores, reasons). Risk-flagged first, then by due date."""
     return s.audit.queue()
 
 
@@ -136,9 +164,27 @@ def review(decision_id: int, r: ReviewIn, s: Services = Depends(get_services)) -
         raise HTTPException(409, str(e))
 
 
-@app.get("/audit")
-def audit(limit: int = 50, s: Services = Depends(get_services)) -> list[dict]:
-    return s.audit.recent(min(max(limit, 1), 500))
+@app.get("/audit", response_model=None)
+def audit(
+    action: Literal["auto_route", "human_review"] | None = None,
+    outcome: Literal["routed", "waiting", "confirmed", "corrected"] | None = None,
+    product: str | None = None,
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    format: Literal["json", "csv"] = "json",
+    s: Services = Depends(get_services),
+):
+    """The decision log, newest first, filtered and paged. ``format=csv`` returns every matching decision."""
+    if format == "csv":
+        return PlainTextResponse(s.audit.to_csv(action, outcome, product), media_type="text/csv",
+                                 headers={"Content-Disposition": 'attachment; filename="audit_log.csv"'})
+    return s.audit.search(action, outcome, product, limit, offset)
+
+
+@app.get("/audit/corrections")
+def corrections(s: Services = Depends(get_services)) -> list[dict]:
+    """Reviewed count and correction rate per predicted product, highest rate first."""
+    return s.audit.corrections()
 
 
 @app.get("/audit/{decision_id}")

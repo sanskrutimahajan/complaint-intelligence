@@ -16,7 +16,10 @@ Dates: test complaints are from 2025, so their real due dates are long past. Eac
 moved into the last 19 days (fixed per complaint ID), so the queue shows a realistic mix of "Due in 5 days" and
 a few overdue ones. Only the demo's dates change; the text and labels are the CFPB's.
 
-``--write-examples`` also picks the three example complaints on the Route page (app/examples.json).
+Channel: the mirror doesn't carry how a complaint was submitted, so every demo complaint is sent with channel
+"Web" (the CFPB's online portal, where consumers write the narratives the desk shows).
+
+``--write-examples`` also picks the three example complaints on the Route page (dashboard/src/data/examples.json).
 """
 from __future__ import annotations
 
@@ -71,7 +74,7 @@ def seed(api_url: str, n: int, review_share: float, seed_: int) -> dict:
         for i, row in enumerate(sample.itertuples(index=False), 1):
             cid = str(row.complaint_id)
             r = http.post("/route", json={"complaint_id": cid, "text": row.text,
-                                          "date_received": demo_date(cid, today).isoformat()})
+                                          "date_received": demo_date(cid, today).isoformat(), "channel": "Web"})
             r.raise_for_status()
             body = r.json()
             counts["already_there" if body.get("duplicate") else "routed"] += 1
@@ -135,17 +138,18 @@ def main() -> None:
     ap.add_argument("-n", type=int, default=300, help="complaints to route (default 300)")
     ap.add_argument("--review-share", type=float, default=0.35, help="share of review-queue items to review")
     ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--write-examples", action="store_true", help="also rewrite app/examples.json")
+    ap.add_argument("--write-examples", action="store_true", help="also rewrite dashboard/src/data/examples.json")
     args = ap.parse_args()
     if args.write_examples:
-        ex = write_examples(ROOT / "app" / "examples.json", args.seed)
-        print(f"Wrote {len(ex)} examples to app/examples.json")
+        ex = write_examples(ROOT / "dashboard" / "src" / "data" / "examples.json", args.seed)
+        print(f"Wrote {len(ex)} examples to dashboard/src/data/examples.json")
     c = seed(args.api_url, args.n, args.review_share, args.seed)
     s = c.pop("stats")
     print(f"Routed {c['routed']} new ({c['already_there']} were already there). "
           f"Reviewed {c['reviewed']} ({c['already_reviewed']} already reviewed).")
-    print(f"Desk now: {s['pending_review']} waiting for review, {s['overdue']} overdue, "
-          f"{s['reviewed']} reviewed, {s['auto_route_share']:.0%} auto-routed.")
+    share = s['today_auto_route_share']
+    print(f"Desk now: {s['waiting']} waiting for review, {s['overdue']} overdue, "
+          f"{s['reviewed']} reviewed" + (f", {share:.0%} of today's complaints routed without review." if share is not None else "."))
 
 
 if __name__ == "__main__":

@@ -106,30 +106,33 @@ The CFPB's tags for these groups are optional boxes the consumer ticks; complain
 
 ## Dashboard
 
-A Streamlit complaints desk for the analyst working through the queue. It talks to the routing API over HTTP only, so the demo runs the same code path a bank's other systems would.
+A complaints desk for the analyst working through the queue, built in Next.js (`dashboard/`). The browser talks to the routing API over HTTP only, so the demo runs the same code path a bank's other systems would.
 
-![Review queue](docs/images/review_queue.png)
+![Review desk](docs/images/review_desk.png)
 
-- **Review queue:** complaints waiting for a person, risk-flagged first, then by due date. Filter by risk flag, product or overdue; select a row to open it.
-- **Decision details:** the full complaint, the model's product and confidence, why it was sent to review, and the due date. Confirm or correct the product, with an optional note. Below it, the decision's audit history.
+- **Review queue:** a deadline rail shows every waiting complaint by days left in the 15-day response window, with overdue ones in a bin on the right. The queue below lists risk-flagged complaints first, then by due date. Selecting one opens its case file: the complaint, the model's best guess and runner-up, why it came to review, and its history. Confirm the product or save a correction; the next complaint opens. The selected complaint is in the URL (`/?id=2481930`).
 - **Route a complaint:** paste one in (or pick one of three test-set examples) and see where it goes and why.
-- **Audit log:** every decision and review, filterable, with a CSV download and how often reviewers corrected the model, by product.
-- **About this model:** the model in use and its version, the routing rules, and the comparison table from `make compare`.
+- **Audit log:** every decision and review, filterable by action, outcome and product, with a CSV download, and how often reviewers corrected the model, by product.
+- **About the model:** the model in use and its version, the routing rules, and the comparison table from `make compare`.
 
-Run it locally:
+![Audit log](docs/images/audit_log.png)
+
+Run it locally (needs Node 22; first time: `make dashboard-install`):
 
 ```bash
 make serve       # routing API on http://localhost:8000
 make seed        # about 300 test complaints through the API; safe to re-run
-make dashboard   # complaints desk on http://localhost:8501
+make dashboard   # complaints desk on http://localhost:3000
 ```
 
 Or with Docker, which starts both services (the API needs `artifacts/` from `make train`):
 
 ```bash
-docker compose up --build   # API on :8000, dashboard on :8501
+docker compose up --build   # API on :8000, dashboard on :3000 (DASHBOARD_PORT=3100 if 3000 is taken)
 make seed                    # from the host, once the API is up
 ```
+
+The API only accepts browser calls from the dashboard's address (`DASHBOARD_ORIGIN`, default `http://localhost:3000`). `make dashboard-test` runs lint, unit tests and the build (also in CI); `make dashboard-e2e` runs one Playwright smoke test against the running stack.
 
 The demo moves each test complaint's date received into the last three weeks, so due dates mean something (the originals are from 2025). Demo reviews use the product the CFPB recorded as the reviewer's answer. See [ADR 008](docs/decisions/008-complaints-desk.md).
 
@@ -145,7 +148,7 @@ make prompt-gemini-zero  # Gemini zero-shot, once few-shot has finished
 make compare             # results table, confusion matrices, production-model choice
 make serve          # API at http://localhost:8000/docs
 make seed           # demo data through the API
-make dashboard      # complaints desk at http://localhost:8501
+make dashboard      # complaints desk at http://localhost:3000 (Node 22)
 make test           # run the tests
 ```
 
@@ -166,7 +169,7 @@ No time for the full download? Run `make sample && make data-sample && make trai
 - The record-lookup result (23% review queue) is an optimistic upper bound: real bank records would flag more customers than the self-reported tags.
 - Near-duplicate templates (copies with small edits) are not removed.
 - The service stores complaint text so reviewers can read it. A bank would store a reference to its own complaint record instead; keeping the text is acceptable here only because CFPB narratives are public and redacted.
-- The dashboard has no sign-in: the reviewer types their name. A real deployment would take the identity from the bank's single sign-on.
+- The dashboard has no sign-in: the reviewer types their name, remembered for the browser session. A real deployment would take the identity from the bank's single sign-on.
 - Only complaints whose consumers agreed to publish their story are included.
 
 ## Roadmap

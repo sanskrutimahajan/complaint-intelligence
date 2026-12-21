@@ -3,14 +3,16 @@ services:
     build: .
     ports: ["8000:8000"]
     volumes: ["./artifacts:/app/artifacts"]
-  dashboard:
-    build: .
-    command: ["streamlit", "run", "app/dashboard.py", "--server.port=8501", "--server.address=0.0.0.0"]
-    ports: ["8501:8501"]
     environment:
-      API_URL: http://api:8000
+      # Only the dashboard's origin may call the API from a browser.
+      DASHBOARD_ORIGIN: http://localhost:${DASHBOARD_PORT:-3000}
+  dashboard:
+    build:
+      context: ./dashboard
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+    # Set DASHBOARD_PORT if 3000 is taken on your machine.
+    ports: ["${DASHBOARD_PORT:-3000}:3000"]
     depends_on:
       api:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health')"]

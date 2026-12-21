@@ -1,4 +1,4 @@
-.PHONY: install sample data validate-data data-sample train prompt-ollama prompt-gemini prompt-gemini-zero compare test serve dashboard seed docker
+.PHONY: install sample data validate-data data-sample train prompt-ollama prompt-gemini prompt-gemini-zero compare test serve dashboard dashboard-install dashboard-test dashboard-e2e seed docker
 
 install:
 	pip install -e ".[dev]"
@@ -38,8 +38,17 @@ test:
 serve:   ## routing API on :8000
 	uvicorn complaint_intel.service.app:app --reload
 
-dashboard:   ## complaints desk on :8501 (needs the API: make serve)
-	streamlit run app/dashboard.py
+dashboard:   ## complaints desk (Next.js) on :3000; needs the API (make serve). First run: make dashboard-install
+	cd dashboard && npm run dev
+
+dashboard-install:
+	cd dashboard && npm ci
+
+dashboard-test:   ## lint, unit tests, build
+	cd dashboard && npm run lint && npm test && npm run build
+
+dashboard-e2e:   ## one Playwright smoke test against a running API + dashboard (make serve, make seed, make dashboard)
+	cd dashboard && npm run e2e
 
 seed:   ## about 300 test complaints through the API, some reviewed; safe to re-run
 	python scripts/seed_demo.py

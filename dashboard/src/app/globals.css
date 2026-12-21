@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+/* Design tokens from the approved complaints-desk design. Panels: 6px radius, 1px border, no shadows,
+   no gradients. Every status colour is paired with a text label wherever it is used. */
+@theme {
+  --color-paper: #eef1f3; /* page background */
+  --color-surface: #ffffff; /* panels */
+  --color-ink: #16233a; /* text, header, primary buttons */
+  --color-ink-muted: #46566c; /* secondary text */
+  --color-rule: #a9bccb; /* header lines, form borders */
+  --color-rule-soft: #d5dfe7; /* row lines */
+  --color-panel-border: #c3d1dc; /* panel borders */
+  --color-selected: #e4ecf3; /* selected queue row */
+  --color-overdue: #b42318; /* overdue only */
+  --color-due-soon-text: #7a4e0c; /* due within 3 days (text) */
+  --color-due-soon-band: #e9c98f; /* last 3 days on the rail */
+  --color-cleared: #2f6f6a; /* confirmed reviews */
+
+  --radius-panel: 6px;
+  --breakpoint-desk: 1100px; /* below this the complaint view moves under the queue */
+
+  --font-sans: var(--font-public-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-source-serif), ui-serif, Georgia, serif;
+}
+
+@layer base {
+  html {
+    background: var(--color-paper);
+    color: var(--color-ink);
+  }
+  body {
+    font-family: var(--font-sans);
+    font-variant-numeric: tabular-nums; /* numbers line up in every table and count */
+  }
+  /* One focus ring for every control: 2px ink, 2px offset. */
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+  /* On the ink header the ring is white, or it would be invisible. */
+  .on-ink :focus-visible {
+    outline-color: #ffffff;
+  }
+}
+
+@layer components {
+  .panel {
+    background: var(--color-surface);
+    border: 1px solid var(--color-panel-border);
+    border-radius: var(--radius-panel);
+  }
+  .field {
+    min-height: 44px;
+    width: 100%;
+    border: 1px solid var(--color-rule);
+    border-radius: 4px;
+    background: var(--color-surface);
+    padding: 0.5rem 0.75rem;
+    color: var(--color-ink);
+  }
+  .btn {
+    min-height: 44px;
+    border-radius: 4px;
+    padding: 0.5rem 1rem;
+    font-weight: 600;
+  }
+  .btn-primary {
+    background: var(--color-ink);
+    color: #ffffff;
+  }
+  .btn-secondary {
+    background: var(--color-surface);
+    color: var(--color-ink);
+    border: 1px solid var(--color-ink);
+  }
+  .btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+  .label {
+    display: block;
+    font-size: 0.875rem;
+    font-weight: 600;
+    margin-bottom: 0.25rem;
+  }
+}
+
+/* Queue row leaving after a review: slides out over 200ms; with reduced motion it simply disappears. */
+.row-leaving {
+  transition: transform 200ms ease-in, opacity 200ms ease-in;
+  transform: translateX(-24px);
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .row-leaving {
+    transition: none;
+  }
+}
+
+/* Quiet loading placeholders, not spinners. */
+.placeholder-bar {
+  background: var(--color-rule-soft);
+  border-radius: 3px;
+  height: 0.75rem;
+}
