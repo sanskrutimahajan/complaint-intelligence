@@ -1,16 +1,23 @@
 services:
   api:
     build: .
+    # Published for the intake service (POST /route with X-API-Key). Browsers never call it directly:
+    # they go through the dashboard's server, which holds the session cookie (ADR 010).
     ports: ["8000:8000"]
     volumes: ["./artifacts:/app/artifacts"]
+    # AUTH_SECRET, INTAKE_API_KEY, DEMO_* passwords and DEMO_MODE come from .env (see .env.example).
+    env_file:
+      - path: .env
+        required: false
     environment:
-      # Only the dashboard's origin may call the API from a browser.
-      DASHBOARD_ORIGIN: http://localhost:${DASHBOARD_PORT:-3000}
+      # The dashboard's server reaches the API over the Compose network; trust its X-Forwarded-For
+      # so the sign-in rate limit counts the real browser address, not the dashboard's.
+      AUTH_TRUSTED_PROXIES: 127.0.0.1/32,::1/128,172.16.0.0/12,192.168.0.0/16,10.0.0.0/8
   dashboard:
-    build:
-      context: ./dashboard
-      args:
-        NEXT_PUBLIC_API_URL: http://localhost:8000
+    build: ./dashboard
+    environment:
+      # Server-side only: the browser never sees this address.
+      API_URL: http://api:8000
     # Set DASHBOARD_PORT if 3000 is taken on your machine.
     ports: ["${DASHBOARD_PORT:-3000}:3000"]
     depends_on:

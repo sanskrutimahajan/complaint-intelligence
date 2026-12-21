@@ -31,14 +31,21 @@ export function ReviewDesk({ client = defaultApi }: { client?: Api }) {
   const [error, setError] = useState<string | null>(null);
   const [leaving, setLeaving] = useState<Set<number>>(new Set());
   const [saved, setSaved] = useState<string | null>(null);
+  const [statsHidden, setStatsHidden] = useState(false);
 
   useEffect(() => {
     let live = true;
-    Promise.all([client.queue(), client.stats(), client.products()])
+    // Analysts may not see desk statistics (ADR 010): a 403 there just means a smaller heading.
+    const stats = client.stats().catch((e) => {
+      if (e instanceof ApiError && e.status === 403) return null;
+      throw e;
+    });
+    Promise.all([client.queue(), stats, client.products()])
       .then(([q, s, p]) => {
         if (!live) return;
         setQueue(sortQueue(q));
         setStats(s);
+        setStatsHidden(s === null);
         setProducts(p);
       })
       .catch((e) => live && setError(e instanceof ApiError ? e.message : String(e)));
@@ -63,9 +70,9 @@ export function ReviewDesk({ client = defaultApi }: { client?: Api }) {
     if (d) select(d.complaint_id);
   };
 
-  async function handleSave(finalProduct: string, reviewer: string, note: string) {
+  async function handleSave(finalProduct: string, note: string) {
     if (!selected || !queue) return;
-    await client.review(selected.id, reviewer, finalProduct, note);
+    await client.review(selected.id, finalProduct, note);
     const next = nextAfter(queue, selected.id);
     const leavingId = selected.id;
     setSaved(`Review saved. Complaint #${selected.complaint_id} ${finalProduct === selected.product ? "confirmed as" : "corrected to"} ${finalProduct}.`);
@@ -87,11 +94,15 @@ export function ReviewDesk({ client = defaultApi }: { client?: Api }) {
 
   if (error) return <ErrorPanel message={error} />;
 
+  const loaded = queue !== null && (stats !== null || statsHidden);
+  const waiting = stats?.waiting ?? queue?.length ?? 0;
+  const overdue = stats?.overdue ?? queue?.filter((d) => (d.days_left ?? 0) < 0).length ?? 0;
+
   return (
     <div>
       <div className="mb-5 flex flex-wrap items-baseline gap-x-5 gap-y-1">
-        <h1 className="text-2xl font-semibold">{stats ? headingText(stats.waiting) : "Loading the review queue."}</h1>
-        {stats && <p className="text-ink-muted">{subheadingText(stats.overdue, stats.today_auto_route_share)}</p>}
+        <h1 className="text-2xl font-semibold">{loaded ? headingText(waiting) : "Loading the review queue."}</h1>
+        {loaded && <p className="text-ink-muted">{subheadingText(overdue, stats ? stats.today_auto_route_share : undefined)}</p>}
       </div>
 
       <p role="status" aria-live="polite" className={saved ? "mb-4 rounded-[6px] border border-cleared bg-surface px-4 py-2 font-semibold text-cleared" : "sr-only"}>

@@ -1,10 +1,5 @@
-from fastapi.testclient import TestClient
-
-
-def test_route_queue_review_flow(trained):
-    from complaint_intel.service.app import app
-
-    client = TestClient(app)
+def test_route_queue_review_flow(desk):
+    client = desk("supervisor")
     assert client.get("/healthz").json()["status"] == "ok"
 
     r = client.post("/route", json={

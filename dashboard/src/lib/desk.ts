@@ -221,8 +221,10 @@ export function headingText(waiting: number): string {
   return waiting === 1 ? "1 complaint is waiting for a reviewer." : `${waiting} complaints are waiting for a reviewer.`;
 }
 
-export function subheadingText(overdue: number, todayShare: number | null): string {
+/** `todayShare` undefined: the user can't see desk statistics (analysts), so only the overdue count shows. */
+export function subheadingText(overdue: number, todayShare?: number | null): string {
   const past = overdue === 1 ? "1 is past its response date." : `${overdue} are past their response date.`;
+  if (todayShare === undefined) return past;
   const today =
     todayShare === null
       ? "No complaints have been routed today yet."

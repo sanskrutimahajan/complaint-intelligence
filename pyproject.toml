@@ -18,6 +18,9 @@ dependencies = [
   "mlflow>=2.10",
   "pyarrow>=14",
   "duckdb>=1.0",
+  "argon2-cffi>=23.1",      # password hashes (ADR 010)
+  "pyjwt>=2.8",             # session tokens (ADR 010)
+  "python-multipart>=0.0.9",  # OAuth2 password form on /auth/token
 ]
 
 [project.optional-dependencies]

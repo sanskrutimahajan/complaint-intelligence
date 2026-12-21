@@ -57,6 +57,7 @@ _ADDED_COLUMNS = {
         "runner_up_confidence": "REAL",
         "risk_scores": "TEXT",                # JSON {flag: {"score": s, "threshold": t}}
     },
+    "reviews": {"reviewer_username": "TEXT"},  # the signed-in account (ADR 010); reviewer is its display name
     "complaints": {"channel": "TEXT"},
 }
 
@@ -156,15 +157,17 @@ class AuditLog:
         return True
 
     @_serialized
-    def review(self, decision_id: int, reviewer: str, final_product: str, note: str | None = None) -> dict:
+    def review(self, decision_id: int, reviewer: str, final_product: str, note: str | None = None,
+               reviewer_username: str | None = None) -> dict:
         row = self.conn.execute("SELECT status FROM decisions WHERE id=?", (decision_id,)).fetchone()
         if row is None:
             raise KeyError(decision_id)
         if row["status"] != "pending_review":
             raise ValueError(f"decision {decision_id} is not waiting for review")
         self.conn.execute(
-            "INSERT INTO reviews (decision_id, reviewed_at, reviewer, final_product, note) VALUES (?,?,?,?,?)",
-            (decision_id, _now(), reviewer, final_product, note),
+            "INSERT INTO reviews (decision_id, reviewed_at, reviewer, final_product, note, reviewer_username) "
+            "VALUES (?,?,?,?,?,?)",
+            (decision_id, _now(), reviewer, final_product, note, reviewer_username),
         )
         self.conn.execute("UPDATE decisions SET status='reviewed' WHERE id=?", (decision_id,))
         self.conn.commit()
@@ -198,7 +201,7 @@ class AuditLog:
             raise KeyError(decision_id)
         out = self._row(rows[0], today)
         out["reviews"] = [dict(r) for r in self.conn.execute(
-            "SELECT reviewed_at, reviewer, final_product, note FROM reviews WHERE decision_id=? ORDER BY id", (decision_id,))]
+            "SELECT reviewed_at, reviewer, reviewer_username, final_product, note FROM reviews WHERE decision_id=? ORDER BY id", (decision_id,))]
         return out
 
     @staticmethod

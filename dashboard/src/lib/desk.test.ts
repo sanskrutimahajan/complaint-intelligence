@@ -122,6 +122,8 @@ describe("wording", () => {
     expect(headingText(1)).toBe("1 complaint is waiting for a reviewer.");
     expect(subheadingText(17, 0.4667)).toBe("17 are past their response date. 47% of today's complaints were routed without review.");
     expect(subheadingText(1, null)).toBe("1 is past its response date. No complaints have been routed today yet.");
+    // analysts can't see desk statistics, so only the overdue count shows
+    expect(subheadingText(2)).toBe("2 are past their response date.");
   });
   it("rounds confidence down for display, so it never seems to clear a threshold it missed", () => {
     expect(formatConfidence(0.9497)).toBe("0.94");

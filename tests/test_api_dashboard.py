@@ -1,9 +1,8 @@
 """Endpoints the complaints desk uses: queue fields, stats, products, model, audit filters/paging/CSV,
-corrections, stored text, runner-up and risk scores, idempotent /route, CORS."""
+corrections, stored text, runner-up and risk scores, idempotent /route. Signed in as a supervisor."""
 from datetime import date
 
 import pytest
-from fastapi.testclient import TestClient
 
 from complaint_intel.service.audit import AuditLog, days_left
 from complaint_intel.service.decision import decide
@@ -12,10 +11,8 @@ SENIOR = "I am a retired senior on a fixed income. The bank froze my checking ac
 
 
 @pytest.fixture()
-def client(trained):
-    from complaint_intel.service.app import app
-
-    return TestClient(app)
+def client(desk):
+    return desk("supervisor")
 
 
 def test_route_stores_text_runner_up_and_risk_scores(client):
@@ -81,7 +78,7 @@ def test_stats_and_audit_follow_a_review(client):
 
     page = client.get("/audit", params={"outcome": "corrected", "limit": 500}).json()
     row = next(r for r in page["items"] if r["id"] == body["decision_id"])
-    assert row["reviewer"] == "ana" and row["final_product"] == other and row["outcome"] == "corrected"
+    assert row["reviewer"] == "J. Rivera" and row["final_product"] == other and row["outcome"] == "corrected"
     assert all(r["outcome"] == "corrected" for r in page["items"])
     assert any(c["product"] == body["product"] and c["corrected"] >= 1 for c in client.get("/audit/corrections").json())
 
@@ -108,11 +105,10 @@ def test_audit_filters_paging_and_csv(client):
         "/audit", params={"action": "human_review"}).json()["total"]
 
 
-def test_cors_allows_only_the_dashboard(client):
-    ok = client.options("/queue", headers={"Origin": "http://localhost:3000", "Access-Control-Request-Method": "GET"})
-    assert ok.headers.get("access-control-allow-origin") == "http://localhost:3000"
-    bad = client.get("/queue", headers={"Origin": "http://evil.example"})
-    assert "access-control-allow-origin" not in bad.headers
+def test_api_is_not_open_to_browsers(client):
+    """The dashboard's server calls the API; browsers never do, so there is no CORS opening (ADR 010)."""
+    r = client.get("/queue", headers={"Origin": "http://localhost:3000"})
+    assert "access-control-allow-origin" not in r.headers
 
 
 def test_stats_overdue_and_corrections(tmp_path):

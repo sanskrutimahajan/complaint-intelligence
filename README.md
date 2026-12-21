@@ -110,28 +110,31 @@ The CFPB's tags for these groups are optional boxes the consumer ticks; complain
 - **Risk thresholds chosen on validation, per flag.** Each flag's threshold is set to reach its recall target on validation data; the test set is scored once with everything fixed. See [ADR 003](docs/decisions/003-risk-flag-targets.md).
 - **Uncertain means human, with a stated meaning.** Confidence is calibrated on one half of validation, and the threshold is tuned on the other: the lowest one where auto-routed complaints are at least 95% right (bootstrap lower bound) and every product at least 85%. The auto-route metric uses the same policy code as the live service. See [ADR 009](docs/decisions/009-calibrated-confidence.md).
 - **One label set across a CFPB rename.** In Aug 2023 the CFPB renamed several products; old names are mapped to current ones. See [ADR 002](docs/decisions/002-product-labels.md).
+- **Signed in, by role, and every view logged.** Analysts, supervisors and auditors sign in; one permission table decides what each may do, and only the bank's intake system may send complaints in. The session lives in an httpOnly cookie with CSRF protection, sign-out ends it on the server, and every view of complaint text is recorded in an access log. See [ADR 010](docs/decisions/010-sign-in-and-roles.md).
 - **Duplicates removed.** 1.1M copy-pasted template complaints are dropped, so the test set has no copies of training complaints.
 
 ## Dashboard
 
-A complaints desk for the analyst working through the queue, built in Next.js (`dashboard/`). The browser talks to the routing API over HTTP only, so the demo runs the same code path a bank's other systems would.
+A complaints desk for the analyst working through the queue, built in Next.js (`dashboard/`). Everyone signs in, and each role sees only what it may use: analysts work the queue, supervisors also see the audit log and statistics, and auditors get read-only access to the audit log. The browser only talks to the desk's own server, which holds the session in an httpOnly cookie and calls the routing API for it.
 
 ![Review desk](docs/images/review_desk.png)
 
 - **Review queue:** a deadline rail shows every waiting complaint by days left in the 15-day response window, with overdue ones in a bin on the right. The queue below lists risk-flagged complaints first, then by due date. Selecting one opens its case file: the complaint, the model's best guess and runner-up, why it came to review, and its history. Confirm the product or save a correction; the next complaint opens. The selected complaint is in the URL (`/?id=2481930`).
-- **Route a complaint:** paste one in (or pick one of three test-set examples) and see where it goes and why.
+- **Try the router:** paste a complaint in (or pick one of three test-set examples) and see where it would go and why. Nothing is saved; live complaints come only from the intake service.
 - **Audit log:** every decision and review, filterable by action, outcome and product, with a CSV download, and how often reviewers corrected the model, by product.
 - **About the model:** the model in use and its version, the routing rules, and the comparison table from `make compare`.
 
 ![Audit log](docs/images/audit_log.png)
 
-Run it locally (needs Node 22; first time: `make dashboard-install`):
+Run it locally (needs Node 22; first time: `make dashboard-install`). Copy `.env.example` to `.env` and fill in `AUTH_SECRET`, `INTAKE_API_KEY` and the three `DEMO_*_PASSWORD` values (the file says how to generate them); set `DEMO_MODE=1` for the "Try as ..." buttons.
 
 ```bash
 make serve       # routing API on http://localhost:8000
 make seed        # about 300 test complaints through the API; safe to re-run
-make dashboard   # complaints desk on http://localhost:3000
+make dashboard   # complaints desk on http://localhost:3000; sign in, or use "Try as analyst"
 ```
+
+`make demo-reset` clears the demo's complaints, reviews, sessions and access log and re-seeds; it runs only with `DEMO_MODE=1`.
 
 Or with Docker, which starts both services (the API needs `artifacts/` from `make train`):
 
@@ -140,9 +143,9 @@ docker compose up --build   # API on :8000, dashboard on :3000 (DASHBOARD_PORT=3
 make seed                    # from the host, once the API is up
 ```
 
-The API only accepts browser calls from the dashboard's address (`DASHBOARD_ORIGIN`, default `http://localhost:3000`). `make dashboard-test` runs lint, unit tests and the build (also in CI); `make dashboard-e2e` runs one Playwright smoke test against the running stack.
+The dashboard's server reaches the API at `API_URL` (default `http://localhost:8000`; `http://api:8000` in Docker). `make dashboard-test` runs lint, unit tests and the build (also in CI); `make dashboard-e2e` runs one Playwright smoke test against the running stack.
 
-The demo moves each test complaint's date received into the last three weeks, so due dates mean something (the originals are from 2025). Demo reviews use the product the CFPB recorded as the reviewer's answer. See [ADR 008](docs/decisions/008-complaints-desk.md).
+The demo moves each test complaint's date received into the last three weeks, so due dates mean something (the originals are from 2025). Demo reviews are made by the demo analyst and supervisor and use the product the CFPB recorded as the reviewer's answer. See [ADR 008](docs/decisions/008-complaints-desk.md).
 
 ## Getting started
 
@@ -180,7 +183,8 @@ No time for the full download? Run `make sample && make data-sample && make trai
 - The record-lookup result (23% review queue) is an optimistic upper bound: real bank records would flag more customers than the self-reported tags.
 - Near-duplicate templates (copies with small edits) are not removed.
 - The service stores complaint text so reviewers can read it. A bank would store a reference to its own complaint record instead; keeping the text is acceptable here only because CFPB narratives are public and redacted.
-- The dashboard has no sign-in: the reviewer types their name, remembered for the browser session. A real deployment would take the identity from the bank's single sign-on.
+- Sign-in uses passwords kept by the service. A bank would use its own single sign-on with MFA; the roles, permission table and access log would stay as they are.
+- Complaints are not assigned to analysts, so every analyst sees the whole queue.
 - Only complaints whose consumers agreed to publish their story are included.
 
 ## Roadmap

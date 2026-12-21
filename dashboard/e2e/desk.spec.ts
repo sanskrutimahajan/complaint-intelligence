@@ -1,7 +1,13 @@
 import { expect, test } from "@playwright/test";
 
-test("review a complaint at the desk and find it in the audit log", async ({ page }) => {
+test("sign in, review a complaint, find it in the audit log, sign out", async ({ page }) => {
+  // Pages need a session: the desk sends you to sign in first, then back.
   await page.goto("/");
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByRole("button", { name: "Try as supervisor" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("banner")).toContainText("J. Rivera");
+  await expect(page.getByRole("banner")).toContainText("Supervisor");
   await expect(page.getByRole("heading", { level: 1 })).toContainText("waiting for a reviewer");
 
   // Select the second complaint in the queue, so selection is really exercised.
@@ -16,7 +22,8 @@ test("review a complaint at the desk and find it in the audit log", async ({ pag
   await expect(page.getByRole("heading", { name: `Complaint #${id}` })).toBeVisible();
 
   // Confirm the model's guess.
-  await page.getByLabel("Reviewer name").fill("E2E Reviewer");
+  // No name to type: the review is recorded against the signed-in user.
+  await expect(page.getByLabel("Reviewer name")).toHaveCount(0);
   const confirm = page.getByRole("button", { name: /^Confirm / });
   const product = ((await confirm.textContent()) ?? "").replace(/^Confirm /, "");
   await confirm.click();
@@ -36,5 +43,20 @@ test("review a complaint at the desk and find it in the audit log", async ({ pag
     await more.click();
     await page.waitForTimeout(300);
   }
-  await expect(row.first()).toContainText("Confirmed by E2E Reviewer");
+  await expect(row.first()).toContainText("Confirmed by J. Rivera");
+
+  // Signing out ends the session: the desk asks to sign in again.
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await page.goto("/audit");
+  await expect(page).toHaveURL(/\/login\?next=%2Faudit$/);
+});
+
+test("an auditor lands on the audit log and can't open the review queue", async ({ page }) => {
+  await page.goto("/login");
+  await page.getByRole("button", { name: "Try as auditor" }).click();
+  await expect(page).toHaveURL(/\/audit$/);
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link")).toHaveText(["Audit log", "About the model"]);
+  await page.goto("/");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Auditors can't see the review queue.");
 });

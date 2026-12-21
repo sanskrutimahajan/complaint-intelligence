@@ -1,5 +1,7 @@
 # ADR 008: Complaints-desk dashboard
 
+> **Update, 2026-12-21:** sign-in replaced the typed reviewer name, and the browser no longer calls the API directly, so the CORS and `NEXT_PUBLIC_API_URL` rows below are superseded. See [ADR 010](010-sign-in-and-roles.md).
+
 **Status:** accepted, 2026-12-21. Replaces the first version of this record, which chose Streamlit.
 
 ## Context

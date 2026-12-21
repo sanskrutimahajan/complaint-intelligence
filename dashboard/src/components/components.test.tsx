@@ -112,26 +112,26 @@ describe("ReviewForm", () => {
     expect(correction).toBeDisabled();
     await userEvent.selectOptions(screen.getByLabelText("Product"), "Mortgage");
     expect(correction).toBeEnabled();
-    await userEvent.type(screen.getByLabelText("Reviewer name"), "Ana");
     await userEvent.click(correction);
-    expect(onSave).toHaveBeenCalledWith("Mortgage", "Ana", "");
+    expect(onSave).toHaveBeenCalledWith("Mortgage", "");
     await userEvent.selectOptions(screen.getByLabelText("Product"), "Credit card");
     expect(correction).toBeDisabled();
   });
 
-  it("confirms the prediction, needs a name, and remembers it for the session", async () => {
+  it("confirms the prediction with a note, and has no reviewer field: the reviewer is whoever is signed in", async () => {
     const onSave = vi.fn(async () => {});
-    const { unmount } = render(<ReviewForm decision={decision({ product: "Credit card" })} products={products} onSave={onSave} onSkip={() => {}} />);
-    await userEvent.click(screen.getByRole("button", { name: "Confirm Credit card" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Enter your name");
-    expect(onSave).not.toHaveBeenCalled();
-    await userEvent.type(screen.getByLabelText("Reviewer name"), "Ana");
+    render(<ReviewForm decision={decision({ product: "Credit card" })} products={products} onSave={onSave} onSkip={() => {}} />);
+    expect(screen.queryByLabelText(/Reviewer/)).not.toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/Note/), "Checked the statement");
     await userEvent.click(screen.getByRole("button", { name: "Confirm Credit card" }));
-    expect(onSave).toHaveBeenCalledWith("Credit card", "Ana", "Checked the statement");
-    unmount();
+    expect(onSave).toHaveBeenCalledWith("Credit card", "Checked the statement");
+  });
+
+  it("shows the API's refusal, e.g. a role that can't review", async () => {
+    const onSave = vi.fn(async () => Promise.reject(new Error("Auditors can't review complaints.")));
     render(<ReviewForm decision={decision()} products={products} onSave={onSave} onSkip={() => {}} />);
-    expect(screen.getByLabelText("Reviewer name")).toHaveValue("Ana");
+    await userEvent.click(screen.getByRole("button", { name: /Confirm/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Auditors can't review complaints.");
   });
 });
 
@@ -150,9 +150,8 @@ describe("ReviewDesk", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("3 complaints are waiting for a reviewer.");
 
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    await user.type(screen.getByLabelText("Reviewer name"), "Ana");
     await user.click(screen.getByRole("button", { name: "Confirm Credit card" }));
-    expect(api.review).toHaveBeenCalledWith(1, "Ana", "Credit card", "");
+    expect(api.review).toHaveBeenCalledWith(1, "Credit card", "");
     expect(screen.getByRole("status")).toHaveTextContent("Review saved.");
     // the row slides out, then leaves the queue and the next complaint opens
     expect(within(screen.getByRole("table")).getAllByTestId("queue-row")[0]).toHaveClass("row-leaving");
@@ -173,6 +172,16 @@ describe("ReviewDesk", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Can't reach the routing service at http://localhost:8000. Start it with make serve.",
     );
+  });
+
+  it("works for analysts, who can't see desk statistics: the heading comes from the queue", async () => {
+    const { ApiError } = await import("@/lib/api");
+    const queue = [decision({ id: 1, days_left: -1 }), decision({ id: 2, days_left: 4 })];
+    const api = fakeApi(queue, { stats: vi.fn(async () => Promise.reject(new ApiError("Analysts can't see desk statistics.", 403))) });
+    render(<ReviewDesk client={api} />);
+    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("2 complaints are waiting for a reviewer.");
+    expect(screen.getByText("1 is past its response date.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("says when nothing is waiting", async () => {

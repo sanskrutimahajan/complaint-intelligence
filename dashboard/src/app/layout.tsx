@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Public_Sans, Source_Serif_4 } from "next/font/google";
 import { AppHeader } from "@/components/AppHeader";
+import { SessionProvider } from "@/components/Session";
 import "./globals.css";
 
 // Public Sans for the interface; Source Serif 4 for complaint text only.
@@ -16,8 +17,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${publicSans.variable} ${sourceSerif.variable} antialiased`}>
       <body className="min-h-screen bg-paper text-ink">
-        <AppHeader />
-        <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">{children}</main>
+        <SessionProvider>
+          <AppHeader />
+          <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">{children}</main>
+        </SessionProvider>
       </body>
     </html>
   );

@@ -4,10 +4,9 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
-# The browser calls the API directly, so this is the address as seen from the
-# reviewer's machine, baked in at build time (NEXT_PUBLIC_*).
-ARG NEXT_PUBLIC_API_URL=http://localhost:8000
-ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL NEXT_TELEMETRY_DISABLED=1
+# The API address is read at run time by the dashboard's server (API_URL), never
+# built into the browser code: the browser only talks to this server (ADR 010).
+ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
 FROM node:22-alpine
@@ -18,5 +17,5 @@ COPY --from=build --chown=node /app/.next/static ./.next/static
 COPY --from=build --chown=node /app/public ./public
 USER node
 EXPOSE 3000
-HEALTHCHECK CMD wget -qO- http://localhost:3000/ >/dev/null || exit 1
+HEALTHCHECK CMD wget -qO- http://localhost:3000/login >/dev/null || exit 1
 CMD ["node", "server.js"]

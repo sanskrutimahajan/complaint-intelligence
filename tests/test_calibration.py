@@ -150,10 +150,8 @@ def test_threshold_loads_from_routing_policy_and_env_wins(tmp_path, monkeypatch)
     assert config._min_confidence() == 0.7
 
 
-def test_service_runs_the_calibrated_model_and_its_threshold(trained, tmp_path, monkeypatch):
+def test_service_runs_the_calibrated_model_and_its_threshold(trained, desk, tmp_path, monkeypatch):
     """With a routing policy, /route uses the calibrated v0.2 model and the policy's threshold."""
-    from fastapi.testclient import TestClient
-
     from complaint_intel import config
     from complaint_intel.data.prepare import load_split
     from complaint_intel.models.tfidf import TfidfRouter
@@ -174,7 +172,7 @@ def test_service_runs_the_calibrated_model_and_its_threshold(trained, tmp_path, 
     monkeypatch.setattr(app_module, "PATHS", config.Paths(artifacts_dir=tmp_path, audit_db=tmp_path / "a.sqlite"))
     app_module.get_services.cache_clear()
     try:
-        client = TestClient(app_module.app)
+        client = desk("supervisor")
         model = client.get("/model").json()
         assert model["version"] == "0.2" and model["routing_rules"]["min_confidence"] == 0.99
         assert model["calibration"]["method"] == "sigmoid"

@@ -1,4 +1,4 @@
-.PHONY: install sample data validate-data data-sample train calibrate calibrate-encoder calibrate-lora prompt-ollama prompt-gemini prompt-gemini-zero compare test serve dashboard dashboard-install dashboard-test dashboard-e2e seed docker
+.PHONY: install sample data validate-data data-sample train calibrate calibrate-encoder calibrate-lora prompt-ollama prompt-gemini prompt-gemini-zero compare test serve dashboard dashboard-install dashboard-test dashboard-e2e seed demo-reset docker
 
 install:
 	pip install -e ".[dev]"
@@ -59,8 +59,11 @@ dashboard-test:   ## lint, unit tests, build
 dashboard-e2e:   ## one Playwright smoke test against a running API + dashboard (make serve, make seed, make dashboard)
 	cd dashboard && npm run e2e
 
-seed:   ## about 300 test complaints through the API, some reviewed; safe to re-run
+seed:   ## about 300 test complaints through the API, some reviewed; safe to re-run (needs INTAKE_API_KEY, DEMO_* passwords)
 	python scripts/seed_demo.py
+
+demo-reset:   ## DEMO_MODE only: delete all demo complaints, reviews, sessions and access log (accounts kept), then re-seed. Not scheduled.
+	python scripts/demo_reset.py && python scripts/seed_demo.py
 
 docker:
 	docker compose up --build

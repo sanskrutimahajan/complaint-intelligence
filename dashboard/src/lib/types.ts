@@ -120,3 +120,21 @@ export interface RouteResult {
   reasons: string[];
   due_date: string | null;
 }
+
+/** What the router would decide for pasted text (`POST /route/preview`). Nothing is stored. */
+export type PreviewResult = Omit<RouteResult, "decision_id" | "duplicate" | "complaint_id"> & { stored: false };
+
+export type Role = "analyst" | "supervisor" | "auditor";
+
+/** The signed-in user, with what their role may do (from `GET /auth/me`). */
+export interface Me {
+  username: string;
+  display_name: string;
+  role: Role;
+  permissions: string[];
+}
+
+export interface AuthOptions {
+  demo_mode: boolean;
+  demo_roles: Role[];
+}

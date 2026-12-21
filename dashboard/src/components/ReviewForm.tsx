@@ -3,23 +3,18 @@
 import { useId, useState } from "react";
 import type { Decision } from "@/lib/types";
 
-const REVIEWER_KEY = "complaints-desk.reviewer";
-
 interface Props {
   decision: Decision;
   products: string[];
-  onSave: (finalProduct: string, reviewer: string, note: string) => Promise<void>;
+  onSave: (finalProduct: string, note: string) => Promise<void>;
   onSkip: () => void;
 }
 
-/** Confirm the model's product or save a correction. The reviewer's name is remembered for the session.
- * Render with `key={decision.id}` so each complaint starts from its own prediction with an empty note. */
+/** Confirm the model's product or save a correction. The review is recorded against whoever is signed in
+ * (the API takes it from the session, so there is no name to type or fake). Render with `key={decision.id}` so each complaint starts from its own prediction with an empty note. */
 export function ReviewForm({ decision, products, onSave, onSkip }: Props) {
   const id = useId();
   const [product, setProduct] = useState(decision.product);
-  const [reviewer, setReviewer] = useState(() =>
-    typeof window === "undefined" ? "" : (sessionStorage.getItem(REVIEWER_KEY) ?? ""),
-  );
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -28,16 +23,10 @@ export function ReviewForm({ decision, products, onSave, onSkip }: Props) {
   const changed = product !== decision.product;
 
   async function save(finalProduct: string) {
-    const name = reviewer.trim();
-    if (!name) {
-      setError("Enter your name so the review is recorded against it.");
-      return;
-    }
     setError(null);
     setSaving(true);
     try {
-      sessionStorage.setItem(REVIEWER_KEY, name);
-      await onSave(finalProduct, name, note);
+      await onSave(finalProduct, note);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -56,7 +45,7 @@ export function ReviewForm({ decision, products, onSave, onSkip }: Props) {
       <h3 id={`${id}-heading`} className="mb-3 text-sm font-semibold">
         Your review
       </h3>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div>
         <div>
           <label htmlFor={`${id}-product`} className="label">
             Product
@@ -68,12 +57,6 @@ export function ReviewForm({ decision, products, onSave, onSkip }: Props) {
               </option>
             ))}
           </select>
-        </div>
-        <div>
-          <label htmlFor={`${id}-reviewer`} className="label">
-            Reviewer name
-          </label>
-          <input id={`${id}-reviewer`} className="field" value={reviewer} autoComplete="name" onChange={(e) => setReviewer(e.target.value)} />
         </div>
       </div>
       <div className="mt-3">

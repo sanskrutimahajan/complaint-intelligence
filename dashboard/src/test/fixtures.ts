@@ -1,6 +1,16 @@
 import { vi } from "vitest";
 import type { Api } from "@/lib/api";
-import type { Decision, Stats } from "@/lib/types";
+import type { Decision, Me, Stats } from "@/lib/types";
+
+const ALL = ["reference"];
+export const ME: Record<Me["role"], Me> = {
+  analyst: { username: "analyst", display_name: "A. Patel", role: "analyst", permissions: [...ALL, "queue", "review", "route_preview"] },
+  supervisor: {
+    username: "supervisor", display_name: "J. Rivera", role: "supervisor",
+    permissions: [...ALL, "audit", "corrections", "queue", "review", "route_preview", "stats"],
+  },
+  auditor: { username: "auditor", display_name: "M. Chen", role: "auditor", permissions: [...ALL, "access_log", "audit", "corrections", "stats"] },
+};
 
 let nextId = 1;
 
@@ -55,7 +65,12 @@ export function fakeApi(queue: Decision[], over: Partial<Api> = {}): Api {
     auditCsvUrl: vi.fn(() => "http://api/audit?format=csv"),
     corrections: vi.fn(async () => []),
     review: vi.fn(async () => queue[0]),
-    route: vi.fn(),
+    preview: vi.fn(),
+    me: vi.fn(async () => ME.supervisor),
+    authOptions: vi.fn(async () => ({ demo_mode: true, demo_roles: ["analyst", "supervisor", "auditor"] })),
+    signIn: vi.fn(),
+    demo: vi.fn(),
+    signOut: vi.fn(async () => ({ signed_out: true })),
     ...over,
   } as unknown as Api;
 }

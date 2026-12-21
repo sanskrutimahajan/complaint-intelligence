@@ -1,21 +1,19 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
 import { type Api, ApiError, api as defaultApi } from "@/lib/api";
-import type { RouteResult } from "@/lib/types";
-import { CHANNELS, flagLabel, formatConfidence, formatDay, whyHere } from "@/lib/desk";
+import type { PreviewResult } from "@/lib/types";
+import { flagLabel, formatConfidence, formatDay, whyHere } from "@/lib/desk";
 import examples from "@/data/examples.json";
 
-/** Paste a complaint and see where the service sends it, and why. It goes through the same API as live traffic. */
+/** Paste a complaint and see where the router would send it, and why. Uses the same model and rules as live
+ * traffic, but stores nothing: live complaints only arrive from the intake service (ADR 010). */
 export function RouteForm({ client = defaultApi }: { client?: Api }) {
   const [text, setText] = useState("");
-  const [complaintId, setComplaintId] = useState("");
   const [received, setReceived] = useState("");
-  const [result, setResult] = useState<RouteResult | null>(null);
+  const [result, setResult] = useState<PreviewResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [channel, setChannel] = useState<string>("Web");
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -26,8 +24,7 @@ export function RouteForm({ client = defaultApi }: { client?: Api }) {
     setBusy(true);
     setError(null);
     try {
-      const id = complaintId.trim() || `DESK-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
-      setResult(await client.route(id, text.trim(), received || undefined, channel || undefined));
+      setResult(await client.preview(text.trim(), received || undefined));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : String(err));
     } finally {
@@ -48,7 +45,6 @@ export function RouteForm({ client = defaultApi }: { client?: Api }) {
               title={ex.hint}
               onClick={() => {
                 setText(ex.text);
-                setComplaintId("");
                 setResult(null);
               }}
             >
@@ -62,29 +58,10 @@ export function RouteForm({ client = defaultApi }: { client?: Api }) {
         <textarea id="route-text" className="field min-h-56 font-serif text-[17px] leading-[1.6]" value={text} onChange={(e) => setText(e.target.value)} />
         <div className="mt-3 grid gap-3 sm:grid-cols-3">
           <div>
-            <label htmlFor="route-id" className="label">
-              Complaint ID <span className="font-normal text-ink-muted">(optional)</span>
-            </label>
-            <input id="route-id" className="field" value={complaintId} placeholder="Leave blank to create one" onChange={(e) => setComplaintId(e.target.value)} />
-          </div>
-          <div>
             <label htmlFor="route-date" className="label">
               Date received <span className="font-normal text-ink-muted">(optional)</span>
             </label>
             <input id="route-date" type="date" className="field" value={received} onChange={(e) => setReceived(e.target.value)} />
-          </div>
-          <div>
-            <label htmlFor="route-channel" className="label">
-              Submitted via
-            </label>
-            <select id="route-channel" className="field" value={channel} onChange={(e) => setChannel(e.target.value)}>
-              <option value="">Not known</option>
-              {CHANNELS.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
           </div>
         </div>
         {error && (
@@ -93,7 +70,7 @@ export function RouteForm({ client = defaultApi }: { client?: Api }) {
           </p>
         )}
         <button type="submit" className="btn btn-primary mt-4" disabled={busy}>
-          Route complaint
+          See where it goes
         </button>
       </form>
 
@@ -102,14 +79,13 @@ export function RouteForm({ client = defaultApi }: { client?: Api }) {
           Result
         </h2>
         {!result ? (
-          <p className="mt-2 text-ink-muted">Route a complaint to see the product, confidence, flags and where it goes.</p>
+          <p className="mt-2 text-ink-muted">Paste a complaint to see the product, confidence, flags and where it would go.</p>
         ) : (
           <dl className="mt-3 space-y-3">
-            {result.duplicate && <p className="text-sm">Complaint #{result.complaint_id} was already routed. This is its existing decision.</p>}
             <div>
-              <dt className="text-sm text-ink-muted">Where it went</dt>
+              <dt className="text-sm text-ink-muted">Where it would go</dt>
               <dd className="font-semibold">
-                {result.action === "auto_route" ? `Routed to ${result.product} without review` : `Sent to review: ${whyHere(result).replace(/^./, (c) => c.toLowerCase())}`}
+                {result.action === "auto_route" ? `Straight to ${result.product}, without review` : `Sent to review: ${whyHere(result).replace(/^./, (c) => c.toLowerCase())}`}
               </dd>
             </div>
             <div>
@@ -124,14 +100,10 @@ export function RouteForm({ client = defaultApi }: { client?: Api }) {
               <dd>{result.risk_flags.length ? result.risk_flags.map(flagLabel).join(", ") : "None"}</dd>
             </div>
             <div>
-              <dt className="text-sm text-ink-muted">Response due</dt>
+              <dt className="text-sm text-ink-muted">Response would be due</dt>
               <dd>{formatDay(result.due_date)}</dd>
             </div>
-            {result.action === "human_review" && (
-              <Link href={`/?id=${encodeURIComponent(result.complaint_id)}`} className="inline-flex min-h-11 items-center font-semibold underline">
-                Open it in the review queue
-              </Link>
-            )}
+            <p className="text-sm text-ink-muted">Nothing was saved. This complaint is not in the queue or the audit log.</p>
           </dl>
         )}
       </section>

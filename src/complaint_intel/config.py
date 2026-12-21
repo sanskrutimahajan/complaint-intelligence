@@ -151,9 +151,40 @@ class PromptingConfig:
     gemini_rpm: float | None = float(os.environ["GEMINI_RPM"]) if os.environ.get("GEMINI_RPM") else None
 
 
+@dataclass(frozen=True)
+class AuthConfig:
+    """Logins, sessions and roles (ADR 010). Secrets come only from the environment (.env, never committed)."""
+
+    # Signs session tokens. Must be set in any shared deployment; without it the service makes a random
+    # one at start-up, so sessions end when it restarts.
+    secret: str = os.environ.get("AUTH_SECRET", "")
+    session_minutes: int = int(os.environ.get("AUTH_SESSION_MINUTES", 30))
+    # Lockout: this many failed sign-ins in a row on one account locks it for lockout_minutes.
+    max_failures: int = int(os.environ.get("AUTH_MAX_FAILURES", 5))
+    lockout_minutes: int = int(os.environ.get("AUTH_LOCKOUT_MINUTES", 15))
+    # Rate limit per client address, on top of the lockout: attempts per window.
+    rate_limit_attempts: int = int(os.environ.get("AUTH_RATE_LIMIT", 10))
+    rate_limit_seconds: int = int(os.environ.get("AUTH_RATE_WINDOW_SECONDS", 300))
+    # The intake system that sends complaints to POST /route authenticates with this key (X-API-Key).
+    intake_api_key: str = os.environ.get("INTAKE_API_KEY", "")
+    # Public demo: "Try as ..." buttons sign into these accounts without a password. Off unless set.
+    demo_mode: bool = os.environ.get("DEMO_MODE", "") in ("1", "true", "yes")
+    # Addresses allowed to tell us the real client address (X-Forwarded-For): the dashboard's server.
+    trusted_proxies: str = os.environ.get("AUTH_TRUSTED_PROXIES", "127.0.0.1/32,::1/128")
+
+
+# One demo account per role. Passwords come from the environment (DEMO_<ROLE>_PASSWORD); an account is
+# created only if its password is set. Nobody can create accounts through the API.
+DEMO_USERS = {
+    "analyst": {"display_name": "A. Patel", "role": "analyst"},
+    "supervisor": {"display_name": "J. Rivera", "role": "supervisor"},
+    "auditor": {"display_name": "M. Chen", "role": "auditor"},
+}
+
 PATHS = Paths()
 DATA = DataConfig()
 RISK = RiskConfig()
 ROUTING = RoutingConfig()
 SELECTION = SelectionConfig()
 PROMPTING = PromptingConfig()
+AUTH = AuthConfig()
