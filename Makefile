@@ -1,4 +1,4 @@
-.PHONY: install sample data validate-data data-sample train test serve docker
+.PHONY: install sample data validate-data data-sample train prompt-ollama prompt-gemini compare test serve docker
 
 install:
 	pip install -e ".[dev]"
@@ -19,6 +19,15 @@ data-sample:     ## synthetic sample, for a quick smoke run
 
 train:
 	python -m complaint_intel.train
+
+prompt-ollama:   ## prompting comparison, local model (resumable)
+	python -m complaint_intel.eval.run_prompting --backend ollama
+
+prompt-gemini:   ## prompting comparison, Gemini free tier (resumable; needs GEMINI_API_KEY)
+	python -m complaint_intel.eval.run_prompting --backend gemini
+
+compare:   ## one results table + confusion matrices; picks the production router (ADR 007)
+	python -m complaint_intel.eval.compare
 
 test:
 	pytest -q

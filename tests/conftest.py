@@ -10,6 +10,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 _TMP = Path(tempfile.mkdtemp(prefix="ci_test_"))
 # Must be set before complaint_intel.config is imported.
+os.environ["CI_SKIP_DOTENV"] = "1"  # tests never read a developer's .env (API keys, pacing)
+os.environ.setdefault("CI_BOOTSTRAP_SAMPLES", "100")  # compare.py tests: speed over precision
 os.environ["CI_PROCESSED_DIR"] = str(_TMP / "processed")
 os.environ["CI_ARTIFACTS_DIR"] = str(_TMP / "artifacts")
 os.environ["CI_AUDIT_DB"] = str(_TMP / "artifacts" / "audit.sqlite")

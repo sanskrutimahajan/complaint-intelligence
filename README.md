@@ -24,7 +24,7 @@ Complaint-handling and compliance teams at large US banks, card issuers and fint
 - **Risk flags:** gives older Americans and servicemembers added protection by sending their complaints to a person, never straight to a team.
 - **Human in the loop:** complaints the model is unsure about (below 60% confidence) or that carry a risk flag go to a review queue instead of being auto-routed.
 - **Audit trail:** every decision and every human correction is logged with the model, time and reasons.
-- **Model comparison:** measures whether fine-tuning a small model beats prompting a large one, on quality, risk recall, latency and cost.
+- **Model comparison:** fine-tuned small models vs. prompting, with a locally hosted open model (Ollama) for when complaint data can't leave the bank, and a hosted API model (Gemini) as an upper-bound reference.
 
 ## Architecture
 
@@ -49,18 +49,35 @@ In 2026 the CFPB stopped publishing complaint text. This project therefore uses 
 
 ## Results
 
+### Full system (baseline)
+
 Scored on the 200K newest complaints, which the model never saw in training.
 
 | Approach | Macro-F1 | Auto-routed (accuracy) | Review queue | Risk recall (OA / SM) | p50 / p95 latency | Cost / 1,000 |
 |---|---|---|---|---|---|---|
 | TF-IDF + logistic regression | 0.673 | 51.4% (90.3%) | 48.6% | 80% / 60% | 0.3 / 0.7 ms | $0 |
-| Prompting a large model | Phase 2 | | | | | |
-| Fine-tuned encoder | Phase 2 | | | | | |
-| LoRA fine-tuned small LLM | Phase 2 | | | | | |
 
 - **Overall:** 81.3% of complaints go to the right team. The strongest products are Credit reporting (0.89 F1) and Mortgage (0.87); the weakest is Debt or credit management (0.21), a small team whose complaints read like credit reporting.
 - **When it acts alone,** it's right 90.3% of the time (macro-F1 0.726). Everything else goes to a person.
 - **Risk flag skill (PR-AUC):** 0.31 for Older American and 0.25 for Servicemember, against base rates of 3.7% and 7.3%.
+
+### Model comparison (Phase 2)
+
+Every approach is scored on the same fixed random sample of 2,000 test complaints. LLMs are expensive to run on all 200K. All prompting rows use the same prompt, the same 11 few-shot examples (one per product, from training data only), temperature 0, and a JSON schema that restricts the answer to the 11 products. An invalid answer is retried once, then counted as unparseable (and wrong). See [ADR 004](docs/decisions/004-prompting-comparison.md).
+
+| Approach | Macro-F1 | Accuracy | Unparseable | p50 / p95 latency | Cost / 1,000 | Est. paid cost / 1,000 |
+|---|---|---|---|---|---|---|
+| TF-IDF + logistic regression | 0.662 (95% CI 0.619–0.699) | 81.0% | 0% | 0.4 / 0.7 ms | $0 | $0 |
+| Ollama qwen2.5 7B, zero-shot (local) | _running_ | | | | $0 | n/a (local) |
+| Ollama qwen2.5 7B, few-shot (local) | _running_ | | | | $0 | n/a (local) |
+| Gemini 3.5 Flash-Lite, zero-shot (free tier) | _pending_ | | | | $0 | _estimate_ |
+| Gemini 3.5 Flash-Lite, few-shot (free tier) | _pending_ | | | | $0 | _estimate_ |
+| Fine-tuned DistilBERT encoder | _pending (Colab)_ | | 0% | | $0 | $0 |
+| Qwen2.5 1.5B + LoRA | _pending (Colab)_ | | 0% | | $0 | $0 |
+
+"Est. paid cost" multiplies the logged token counts by Google's published paid-tier prices. It is an estimate; nothing was billed.
+
+`make compare` rebuilds this table with a bootstrap 95% interval per row and a confusion matrix per model, then picks the production router: the best macro-F1 among models within budget (p95 latency 200 ms, $1 per 1,000 complaints at paid prices, at most 1% unparseable), and only if it beats TF-IDF by more than chance. See [ADR 007](docs/decisions/007-production-model-selection.md). The encoder and LoRA models are trained on a free Colab GPU (ADRs [005](docs/decisions/005-fine-tuned-encoder.md), [006](docs/decisions/006-lora-small-llm.md)).
 
 ## Risk flags
 
@@ -84,6 +101,8 @@ The CFPB's tags for these groups are optional boxes the consumer ticks; complain
 make install        # install dependencies
 make data           # download the data (~1 GB) and prepare splits
 make train          # train and evaluate, log to MLflow
+make prompt-ollama  # prompting comparison with a local model (needs Ollama)
+make prompt-gemini  # same with Gemini free tier (needs GEMINI_API_KEY, see .env.example)
 make serve          # API at http://localhost:8000/docs
 make test           # run the tests
 ```
@@ -91,6 +110,10 @@ make test           # run the tests
 No time for the full download? Run `make sample && make data-sample && make train` to try the pipeline on a small synthetic sample. Its scores are meaningless.
 
 ## Limitations
+
+- Gemini runs on the free tier, which limits requests per day, so a full run can span more than one day (answers are cached and resumed). Only one hosted model was tested.
+- The Gemini paid-tier cost is an estimate from token counts and published prices, not a billed amount.
+- Free-tier Gemini requests may be used by Google to improve its products. That is acceptable here only because CFPB narratives are public. Never send non-public complaint data through the free tier; use the local Ollama path or a paid, no-training agreement.
 
 - The data comes from a third-party mirror and ends in Dec 2025. Behaviour on newer complaints is untested.
 - Only two risk types are covered, because those are the only ones the CFPB tags.
@@ -103,6 +126,6 @@ No time for the full download? Run `make sample && make data-sample && make trai
 
 ## Roadmap
 
-- **Phase 2:** prompting, a fine-tuned encoder and a LoRA small LLM, compared on the same test set.
+- **Phase 2:** a fine-tuned encoder and a LoRA small LLM, compared with the prompting rows on the same sample.
 - **Phase 3:** emerging-issue spike alerts and a Streamlit complaints-desk dashboard.
 - **Phase 4:** public demo.

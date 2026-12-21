@@ -88,3 +88,15 @@ def latency_ms(fn: Callable[[list[str]], object], texts: Sequence[str], n: int =
 
 def cost_per_1k(total_cost_usd: float, n_complaints: int) -> float:
     return 1000 * total_cost_usd / max(n_complaints, 1)
+
+
+def save_predictions(name: str, complaint_ids, y_true, y_pred) -> "Path":
+    """Per-complaint predictions on the shared sample, used by compare.py (bootstrap CIs, confusion matrices)."""
+    import pandas as pd
+
+    from complaint_intel.config import PATHS
+
+    out = PATHS.artifacts_dir / "predictions" / f"{name}.parquet"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({"complaint_id": [str(c) for c in complaint_ids], "y_true": list(y_true), "y_pred": list(y_pred)}).to_parquet(out, index=False)
+    return out
