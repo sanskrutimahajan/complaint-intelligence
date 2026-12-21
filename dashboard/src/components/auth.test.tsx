@@ -17,7 +17,7 @@ describe("AppHeader", () => {
   it.each([
     ["analyst", ["Review queue", "Try the router", "About the model"]],
     ["supervisor", ["Review queue", "Try the router", "Audit log", "About the model"]],
-    ["auditor", ["Audit log", "About the model"]],
+    ["auditor", ["Audit log", "Access log", "About the model"]],
   ] as const)("shows %s the name, role and only the pages the role may use", async (role, links) => {
     nav.path = "/about";
     render(

@@ -23,6 +23,7 @@ dependencies = [
   "python-multipart>=0.0.9",  # OAuth2 password form on /auth/token
   "presidio-analyzer>=2.2",   # redaction framework (ADR 011)
   "spacy>=3.8,<3.9",          # name finding; models: make spacy-models
+  "cryptography>=42",         # Fernet encryption of stored text (ADR 011)
 ]
 
 [project.optional-dependencies]

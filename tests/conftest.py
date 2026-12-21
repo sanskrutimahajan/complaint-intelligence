@@ -21,6 +21,9 @@ os.environ["CI_DATE_MIN"] = ""
 os.environ["CI_DATE_MAX"] = ""
 # Redaction (ADR 011): the small spaCy model in tests and CI; production uses the large one.
 os.environ["CI_SPACY_MODEL"] = "en_core_web_sm"
+# Encryption at rest (ADR 011): a fixed test-only key. Never a real one.
+TEXT_KEY = "dGVzdC1vbmx5LWtleS1kby1ub3QtdXNlLTAxMjM0NTY="
+os.environ["TEXT_ENCRYPTION_KEYS"] = TEXT_KEY
 # Sign-in (ADR 010): test-only secrets, never real ones. A high rate limit so the suite isn't throttled;
 # the rate-limit test builds its own store with a low one.
 os.environ["AUTH_SECRET"] = "test-secret-" + "x" * 40

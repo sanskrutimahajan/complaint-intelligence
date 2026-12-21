@@ -9,7 +9,8 @@ const OUTCOME_TONE = {
   plain: "",
 };
 
-export function AuditTable({ rows, loading, timeZone }: { rows: Decision[]; loading?: boolean; timeZone?: string }) {
+/** ``queueLinks``: link waiting complaints to the review queue (off for roles that can't open it). */
+export function AuditTable({ rows, loading, timeZone, queueLinks = true }: { rows: Decision[]; loading?: boolean; timeZone?: string; queueLinks?: boolean }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[760px] border-collapse text-sm">
@@ -29,7 +30,7 @@ export function AuditTable({ rows, loading, timeZone }: { rows: Decision[]; load
               <tr key={d.id} className="border-b border-rule-soft align-top" data-testid="audit-row">
                 <td className="whitespace-nowrap px-5 py-2.5">{formatWhen(d.created_at, timeZone)}</td>
                 <td className="px-3 py-2.5">
-                  {d.status === "pending_review" ? (
+                  {queueLinks && d.status === "pending_review" ? (
                     <Link href={`/?id=${encodeURIComponent(d.complaint_id)}`} className="font-semibold underline">
                       #{d.complaint_id}
                     </Link>

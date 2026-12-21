@@ -1,7 +1,7 @@
 // Every call the dashboard makes to the routing API, in one place. The browser never calls the API itself:
 // it calls this dashboard's own server under /api, which adds the session token from an httpOnly cookie
 // (see lib/server/session.ts and ADR 010). Requests that change data carry the CSRF token.
-import type { AuditPage, AuthOptions, Correction, Decision, Me, ModelInfo, PreviewResult, Stats } from "./types";
+import type { AccessPage, AuditPage, AuthOptions, Correction, Decision, Me, ModelInfo, PreviewResult, Stats } from "./types";
 
 const BASE = "/api";
 const TIMEOUT_MS = 10000;
@@ -82,6 +82,13 @@ function query(params: Record<string, string | number | undefined>): string {
   return s ? `?${s}` : "";
 }
 
+export interface AccessFilters {
+  event?: string;
+  allowed?: string;
+  username?: string;
+  complaint_id?: string;
+}
+
 const post = (body?: unknown): RequestInit => ({ method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
 
 export const api = {
@@ -94,6 +101,8 @@ export const api = {
     request<AuditPage>(`/audit${query({ ...f, limit, offset })}`),
   auditCsvUrl: (f: AuditFilters) => `${BASE}/audit${query({ ...f, format: "csv" })}`,
   corrections: () => request<Correction[]>("/audit/corrections"),
+  accessLog: (f: AccessFilters, limit: number, offset: number) =>
+    request<AccessPage>(`/access-log${query({ ...f, limit, offset })}`),
   /** The reviewer is whoever is signed in; the API takes it from the session, not from here. */
   review: (id: number, finalProduct: string, note?: string) =>
     request<Decision>(`/review/${id}`, post({ final_product: finalProduct, note: note?.trim() || null })),

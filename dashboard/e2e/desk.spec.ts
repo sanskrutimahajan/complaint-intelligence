@@ -56,7 +56,14 @@ test("an auditor lands on the audit log and can't open the review queue", async 
   await page.goto("/login");
   await page.getByRole("button", { name: "Try as auditor" }).click();
   await expect(page).toHaveURL(/\/audit$/);
-  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link")).toHaveText(["Audit log", "About the model"]);
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link")).toHaveText(["Audit log", "Access log", "About the model"]);
   await page.goto("/");
   await expect(page.getByRole("main").getByRole("alert")).toContainText("Auditors can't see the review queue.");
+
+  // The access log shows that refusal, named and timed.
+  await page.getByRole("link", { name: "Access log" }).click();
+  await expect(page.getByRole("heading", { name: "Access log", level: 1 })).toBeVisible();
+  await page.getByLabel("Result").selectOption("false");
+  await expect(page.getByTestId("access-row").first()).toContainText("GET /queue");
+  await expect(page.getByTestId("access-row").first()).toContainText("Refused");
 });

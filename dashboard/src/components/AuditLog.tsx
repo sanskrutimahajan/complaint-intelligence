@@ -7,6 +7,7 @@ import { AuditTable } from "./AuditTable";
 import { CorrectionsTable } from "./CorrectionsTable";
 import { ErrorPanel } from "./ErrorPanel";
 import { CHANNELS } from "@/lib/desk";
+import { useSession } from "./Session";
 
 const PAGE = 25;
 
@@ -18,6 +19,7 @@ export function AuditLog({ client = defaultApi }: { client?: Api }) {
   const [products, setProducts] = useState<string[]>([]);
   const [corrections, setCorrections] = useState<Correction[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { me, can } = useSession();
 
   const fail = (e: unknown) => setError(e instanceof ApiError ? e.message : String(e));
 
@@ -89,7 +91,7 @@ export function AuditLog({ client = defaultApi }: { client?: Api }) {
             </a>
           </div>
 
-          <AuditTable rows={rows} loading={loading} />
+          <AuditTable rows={rows} loading={loading} queueLinks={!me || can("queue")} />
 
           <div className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm text-ink-muted">
             {total === 0 && !loading && <span>No decisions match these filters.</span>}

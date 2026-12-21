@@ -112,6 +112,7 @@ The CFPB's tags for these groups are optional boxes the consumer ticks; complain
 - **One label set across a CFPB rename.** In Aug 2023 the CFPB renamed several products; old names are mapped to current ones. See [ADR 002](docs/decisions/002-product-labels.md).
 - **Signed in, by role, and every view logged.** Analysts, supervisors and auditors sign in; one permission table decides what each may do, and only the bank's intake system may send complaints in. The session lives in an httpOnly cookie with CSRF protection, sign-out ends it on the server, and every view of complaint text is recorded in an access log. See [ADR 010](docs/decisions/010-sign-in-and-roles.md).
 - **Personal details removed on the way in.** Card numbers, SSNs, account and routing numbers, phones, emails, names and street addresses become typed placeholders such as `[CARD_NUMBER]` before anything is stored or scored; the original text is never kept. Cards and SSNs are found by checked patterns (Luhn, SSA ranges), and CI fails if their recall on synthetic complaints drops below 100%. See [ADR 011](docs/decisions/011-personal-data.md).
+- **Stored text is encrypted.** Complaint text and reviewer notes are encrypted field by field (Fernet) with keys from the environment, newest first, and `make rotate-key` moves everything to a new key. Auditors get an access log page showing who viewed or tried to view each complaint.
 - **Duplicates removed.** 1.1M copy-pasted template complaints are dropped, so the test set has no copies of training complaints.
 
 ## Dashboard
@@ -122,12 +123,13 @@ A complaints desk for the analyst working through the queue, built in Next.js (`
 
 - **Review queue:** a deadline rail shows every waiting complaint by days left in the 15-day response window, with overdue ones in a bin on the right. The queue below lists risk-flagged complaints first, then by due date. Selecting one opens its case file: the complaint, the model's best guess and runner-up, why it came to review, and its history. Confirm the product or save a correction; the next complaint opens. The selected complaint is in the URL (`/?id=2481930`).
 - **Try the router:** paste a complaint in (or pick one of three test-set examples) and see where it would go and why. Nothing is saved; live complaints come only from the intake service.
+- **Access log** (auditors): every view of complaint text, every refused request and every sign-in, filterable by event, result, user and complaint.
 - **Audit log:** every decision and review, filterable by action, outcome and product, with a CSV download, and how often reviewers corrected the model, by product.
 - **About the model:** the model in use and its version, the routing rules, and the comparison table from `make compare`.
 
 ![Audit log](docs/images/audit_log.png)
 
-Run it locally (needs Node 22; first time: `make dashboard-install`). Copy `.env.example` to `.env` and fill in `AUTH_SECRET`, `INTAKE_API_KEY` and the three `DEMO_*_PASSWORD` values (the file says how to generate them); set `DEMO_MODE=1` for the "Try as ..." buttons.
+Run it locally (needs Node 22; first time: `make dashboard-install`). Copy `.env.example` to `.env` and fill in `AUTH_SECRET`, `INTAKE_API_KEY`, `TEXT_ENCRYPTION_KEYS` and the three `DEMO_*_PASSWORD` values (the file says how to generate them); set `DEMO_MODE=1` for the "Try as ..." buttons.
 
 ```bash
 make serve       # routing API on http://localhost:8000
@@ -183,7 +185,7 @@ No time for the full download? Run `make sample && make data-sample && make trai
 - The prompting models' self-reported confidence is not calibrated; only TF-IDF is calibrated so far (the encoder and LoRA wait for their Colab runs).
 - The record-lookup result (23% review queue) is an optimistic upper bound: real bank records would flag more customers than the self-reported tags.
 - Near-duplicate templates (copies with small edits) are not removed.
-- The service stores complaint text, redacted, so reviewers can read it. A bank might store a reference to its own complaint record instead.
+- The service stores complaint text, redacted and encrypted, so reviewers can read it. A bank might store a reference to its own complaint record instead.
 - Redaction recall is measured on synthetic complaints written from templates; real complaints are messier, and a bank would check recall on a labelled sample of its own. On real CFPB text most name finds are false alarms (mostly company names), at a routing cost of about one complaint in 3,000.
 - Sign-in uses passwords kept by the service. A bank would use its own single sign-on with MFA; the roles, permission table and access log would stay as they are.
 - Complaints are not assigned to analysts, so every analyst sees the whole queue.

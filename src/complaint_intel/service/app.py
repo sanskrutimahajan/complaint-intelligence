@@ -160,6 +160,10 @@ def allow(permission: str, log_allowed: bool = True):
                    s: Services = Depends(get_services)) -> User:
         user = s.auth.user_from_token(token) if token else None
         where = {"endpoint": _endpoint(request), "client": _client(request)}
+        # A call about one complaint (/audit/{id}, /review/{id}) names it in the log, refused or not, so an
+        # auditor looking at a complaint also sees who tried to open it.
+        if (raw_id := request.path_params.get("decision_id")) is not None and str(raw_id).isdigit():
+            where["complaint_id"] = s.audit.complaint_id_for(int(raw_id))
         if user is None:
             s.auth.log("request", allowed=False, detail="not signed in, or session ended", **where)
             raise HTTPException(401, "Sign in to continue.", headers={"WWW-Authenticate": "Bearer"})

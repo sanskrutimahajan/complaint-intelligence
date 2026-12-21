@@ -4,9 +4,9 @@ Decisions are never edited: a review is a new row that points at its decision. T
 a decision is its ``status`` (pending_review -> reviewed), which is derivable from the reviews table and kept
 for fast queue queries.
 
-The ``complaints`` table keeps the complaint text so reviewers can read it. A bank would store a reference to
-its own complaint record here instead of the text; keeping the text is acceptable in this project only because
-CFPB narratives are public and already redacted.
+The ``complaints`` table keeps the complaint text so reviewers can read it: redacted before it gets here
+(ADR 011, part 1) and encrypted field by field with the keys in ``TEXT_ENCRYPTION_KEYS`` (part 2). Reviewer
+notes are encrypted the same way. A bank might store a reference to its own complaint record instead.
 """
 from __future__ import annotations
 
@@ -18,6 +18,8 @@ import sqlite3
 import threading
 from datetime import date, datetime, timezone
 from pathlib import Path
+
+from complaint_intel.privacy.crypto import TOKEN_PREFIX, TextCipher, cipher_from_env
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS decisions (
@@ -107,12 +109,20 @@ def _serialized(method):
     return wrapper
 
 
+class PlaintextFound(RuntimeError):
+    pass
+
+
 class AuditLog:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, cipher: TextCipher | None = None):
+        # No key, no service: text is never written in the clear (raises MissingKey).
+        self.cipher = cipher or cipher_from_env()
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
+        # Overwrite deleted and replaced data with zeros, so old text doesn't linger in free pages.
+        self.conn.execute("PRAGMA secure_delete = ON")
         self.conn.executescript(SCHEMA)
         for table, cols in _ADDED_COLUMNS.items():
             have = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
@@ -120,6 +130,16 @@ class AuditLog:
                 if name not in have:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
         self.conn.commit()
+        self._refuse_plaintext()
+
+    def _refuse_plaintext(self) -> None:
+        """A database written before encryption still holds clear text: say how to fix it, don't serve it."""
+        n = self.conn.execute(
+            "SELECT (SELECT COUNT(*) FROM complaints WHERE text IS NOT NULL AND substr(text, 1, 6) != ?)"
+            " + (SELECT COUNT(*) FROM reviews WHERE note IS NOT NULL AND substr(note, 1, 6) != ?)",
+            (TOKEN_PREFIX, TOKEN_PREFIX)).fetchone()[0]
+        if n:
+            raise PlaintextFound(f"{n} stored texts are not encrypted. Run `make rotate-key` once to encrypt them.")
 
     # -- writing ------------------------------------------------------------------
     @_serialized
@@ -147,12 +167,13 @@ class AuditLog:
         """
         row = self.conn.execute("SELECT text FROM complaints WHERE complaint_id=?", (complaint_id,)).fetchone()
         if row is not None:
-            if row["text"] != text:
+            # Ciphertexts differ every time (random IV), so compare the decrypted text.
+            if row["text"] is not None and self.cipher.decrypt(row["text"]) != text:
                 raise ValueError(f"complaint {complaint_id} was already routed with different text")
             return False
         self.conn.execute(
             "INSERT INTO complaints (complaint_id, text, date_received, channel, stored_at) VALUES (?,?,?,?,?)",
-            (complaint_id, text, date_received, channel, _now()))
+            (complaint_id, self.cipher.encrypt(text), date_received, channel, _now()))
         self.conn.commit()
         return True
 
@@ -167,7 +188,7 @@ class AuditLog:
         self.conn.execute(
             "INSERT INTO reviews (decision_id, reviewed_at, reviewer, final_product, note, reviewer_username) "
             "VALUES (?,?,?,?,?,?)",
-            (decision_id, _now(), reviewer, final_product, note, reviewer_username),
+            (decision_id, _now(), reviewer, final_product, self.cipher.encrypt(note), reviewer_username),
         )
         self.conn.execute("UPDATE decisions SET status='reviewed' WHERE id=?", (decision_id,))
         self.conn.commit()
@@ -181,6 +202,11 @@ class AuditLog:
             sql += " LIMIT ? OFFSET ?"
             params = (*params, limit, offset)
         return self.conn.execute(sql, params).fetchall()
+
+    @_serialized
+    def complaint_id_for(self, decision_id: int) -> str | None:
+        row = self.conn.execute("SELECT complaint_id FROM decisions WHERE id=?", (decision_id,)).fetchone()
+        return row["complaint_id"] if row else None
 
     @_serialized
     def latest_decision_for(self, complaint_id: str) -> dict | None:
@@ -200,7 +226,7 @@ class AuditLog:
         if not rows:
             raise KeyError(decision_id)
         out = self._row(rows[0], today)
-        out["reviews"] = [dict(r) for r in self.conn.execute(
+        out["reviews"] = [{**dict(r), "note": self.cipher.decrypt(r["note"])} for r in self.conn.execute(
             "SELECT reviewed_at, reviewer, reviewer_username, final_product, note FROM reviews WHERE decision_id=? ORDER BY id", (decision_id,))]
         return out
 
@@ -285,9 +311,10 @@ class AuditLog:
             "today_auto_route_share": (t_auto or 0) / t_total if t_total else None,
         }
 
-    @staticmethod
-    def _row(r: sqlite3.Row, today: date | None = None) -> dict:
+    def _row(self, r: sqlite3.Row, today: date | None = None) -> dict:
         d = dict(r)
+        d["text"] = self.cipher.decrypt(d.get("text"))
+        d["review_note"] = self.cipher.decrypt(d.get("review_note"))
         d["risk_flags"] = json.loads(d["risk_flags"])
         d["reasons"] = json.loads(d["reasons"])
         d["risk_scores"] = json.loads(d["risk_scores"]) if d.get("risk_scores") else {}

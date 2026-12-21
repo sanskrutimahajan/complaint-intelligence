@@ -9,6 +9,7 @@ const NAV = [
   { href: "/", label: "Review queue", needs: "queue" },
   { href: "/route", label: "Try the router", needs: "route_preview" },
   { href: "/audit", label: "Audit log", needs: "audit" },
+  { href: "/access-log", label: "Access log", needs: "access_log" },
   { href: "/about", label: "About the model", needs: "reference" },
 ];
 

@@ -1,6 +1,6 @@
 # ADR 011: Personal data in complaint text
 
-**Status:** accepted, 2026-12-21. Part 1: redaction. Encryption at rest and retention are added in later parts.
+**Status:** accepted, 2026-12-21. Part 1: redaction. Part 2: encryption at rest and the access log page. Retention is added in a later part.
 
 ## Context
 
@@ -69,8 +69,39 @@ Read these numbers with care:
 - **Long reference numbers get redacted.** A 10+ digit claim or ticket number is treated as an account number. That loses a little detail for reviewers but never exposes an account.
 - **Lowercase names are hard.** The small model misses "teresa rodriguez"; the large one catches it here, but neither is reliable on lowercase text.
 
+## Part 2: encryption at rest
+
+Redaction removes what we can recognise; the rest of the complaint is still personal. So stored complaint text and reviewer notes are encrypted field by field.
+
+| Choice | Decision | Why | Alternative rejected |
+|---|---|---|---|
+| What is encrypted | `complaints.text` and `reviews.note`, each value on its own. Decisions, products, dates and flags stay in the clear. | Those two fields are the free text. The rest is what the queue, the statistics and the audit filters query; encrypting it would break SQL filtering for little gain. | Whole-database encryption (SQLCipher): protects the file, but one key unlocks everything, and it needs a different SQLite build. A bank's disk encryption does that job underneath anyway. |
+| How | Fernet (`cryptography`): AES-128-CBC with an HMAC-SHA256 tag and a fresh random IV per value. | A well-reviewed recipe with no knobs to get wrong. The tag means a changed value fails to read instead of reading wrong; the random IV means the same text never gives the same ciphertext. | Hand-assembled AES-GCM: more ways to make a mistake (nonce reuse) for no benefit here. |
+| Keys | `TEXT_ENCRYPTION_KEYS` in the environment, comma-separated, **newest first**. Values are written with the first key; any listed key can read. With no key, the service won't start. | Keys never touch the repo or the database. Listing several keys is what makes rotation possible without downtime. | A key file next to the database: whoever copies one copies both. |
+| Rotation | (1) Put a new key first and restart. (2) `make rotate-key` re-encrypts every value with it, row by row, safe while the service runs. (3) Remove the old key and restart. A value no listed key can read is an error ("Was a key removed before `make rotate-key` ran?"), never silently empty. | A bank rotates keys on a schedule and after any suspected leak. | |
+| Databases from before encryption | The service refuses to start if any stored text isn't encrypted, and says to run `make rotate-key`, which encrypts it. | No mix of encrypted and clear rows, ever. The local demo database was moved over this way: 300 complaints encrypted, then checked. | Encrypting lazily on read: clear text would sit in the file until someone happened to open it. |
+| Old data in the file | SQLite's `secure_delete` is on, so deleted and replaced values are overwritten with zeros. After encrypting clear text, `make rotate-key` also runs `VACUUM`. A test checks the raw file bytes after the migration. | SQLite normally leaves deleted data in free pages, where anyone with the file can read it. Without this, encrypting a row (or a retention delete) would leave the old text behind. | |
+| Duplicate check | Sending a complaint again compares the **decrypted** stored text, because two encryptions of the same text never match. | Keeps `/route` idempotent. | A keyed hash of the text next to it: one more thing to rotate. |
+
+What a stolen database file gives: decisions, products, dates and who reviewed what, but no complaint text or notes. What a stolen key alone gives: nothing, without the file.
+
+### Who has seen what
+
+The access log (ADR 010) is now a page for auditors (**Access log** in the header). It shows when, who and their role, what happened (text viewed, request, sign-in, failed sign-in, lockout, sign-out), which complaint, allowed or refused and why, and from which address. Auditors can filter by event, result, username or complaint, and clicking a complaint number shows its whole history. A call about one complaint (`/audit/{id}`, `/review/{id}`) now records the complaint even when it is refused, so "who tried to open this complaint" has an answer too.
+
+Tests cover:
+- an encryption round trip, and a fresh ciphertext every time;
+- no complaint words anywhere in the database file;
+- the wrong key can't read, and tampering is detected;
+- no key means no service;
+- rotation: after it, the new key alone reads everything and the old key alone reads nothing;
+- clear text is refused until encrypted, and leaves no trace in the file;
+- the access log records both views of and refusals for a single complaint.
+
 ## What a bank still owns
 
 - Recall checked on its own complaints, with its own staff labelling a sample. Synthetic sets only show the recognizers work on the forms we wrote.
 - Recognizers for its own identifiers (member numbers, loan IDs in its format), added the same way.
 - Whether reviewers may see any of the original text. Here they never can, because it isn't kept.
+- **Key management:** keys held in its key-management service or HSM and fetched at start-up instead of an environment variable, its own rotation schedule, and envelope encryption if it wants a key per tenant or per year.
+- Shipping the access log to its own log system and alerting on patterns (one user opening hundreds of complaints).

@@ -202,3 +202,33 @@ describe("RedactedText", () => {
     expect(redactionSummary({})).toBeNull();
   });
 });
+
+describe("AccessLog", () => {
+  it("lists who did what, filters by result and complaint, and pages", async () => {
+    const { AccessLog } = await import("./AccessLog");
+    const row = (id: number, over: object = {}) => ({
+      id, at: "2026-12-21T14:02:00+00:00", username: "analyst", role: "analyst", event: "view_text",
+      endpoint: "GET /queue", complaint_id: "15419805", allowed: true, detail: null, client: "127.0.0.1", ...over,
+    });
+    const accessLog = vi.fn(async (_f: object, _limit: number, offset: number) => ({
+      items: offset === 0
+        ? [row(3), row(2, { username: "auditor", role: "auditor", event: "request", endpoint: "POST /review/7", allowed: false, detail: "role may not: review" })]
+        : [row(1, { username: null, role: null, event: "login_failed", endpoint: null, complaint_id: null, allowed: false })],
+      total: 3, limit: 50, offset,
+    }));
+    render(<AccessLog client={fakeApi([], { accessLog } as never)} />);
+    const rows = await screen.findAllByTestId("access-row");
+    expect(rows[0]).toHaveTextContent("Viewed complaint text");
+    expect(rows[1]).toHaveTextContent("Refused");
+    expect(rows[1]).toHaveTextContent("role may not: review");
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("Not signed in")).toBeInTheDocument();
+    expect(screen.getByText("Showing 3 of 3.")).toBeInTheDocument();
+
+    await userEvent.selectOptions(screen.getByLabelText("Result"), "false");
+    await waitFor(() => expect(accessLog).toHaveBeenLastCalledWith({ allowed: "false" }, 50, 0));
+    await userEvent.type(screen.getByLabelText("Complaint"), "#15419805");
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(accessLog).toHaveBeenLastCalledWith({ allowed: "false", complaint_id: "15419805" }, 50, 0));
+  });
+});

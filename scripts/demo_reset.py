@@ -22,6 +22,7 @@ def reset(db: Path) -> dict[str, int]:
     if not db.exists():
         return {}
     conn = sqlite3.connect(db, timeout=10)
+    conn.execute("PRAGMA secure_delete = ON")  # deleted text is zeroed in the file, not just unlinked
     try:
         present = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         counts = {}

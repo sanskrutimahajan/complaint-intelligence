@@ -144,3 +144,26 @@ export interface AuthOptions {
   demo_mode: boolean;
   demo_roles: Role[];
 }
+
+export type AccessEvent = "login" | "login_failed" | "lockout" | "logout" | "request" | "view_text";
+
+/** One row of the access log (`GET /access-log`, auditors only). */
+export interface AccessEntry {
+  id: number;
+  at: string;
+  username: string | null;
+  role: string | null;
+  event: AccessEvent;
+  endpoint: string | null;
+  complaint_id: string | null;
+  allowed: boolean;
+  detail: string | null;
+  client: string | null;
+}
+
+export interface AccessPage {
+  items: AccessEntry[];
+  total: number;
+  limit: number;
+  offset: number;
+}

@@ -64,6 +64,7 @@ export function fakeApi(queue: Decision[], over: Partial<Api> = {}): Api {
     audit: vi.fn(),
     auditCsvUrl: vi.fn(() => "http://api/audit?format=csv"),
     corrections: vi.fn(async () => []),
+    accessLog: vi.fn(async () => ({ items: [], total: 0, limit: 50, offset: 0 })),
     review: vi.fn(async () => queue[0]),
     preview: vi.fn(),
     me: vi.fn(async () => ME.supervisor),
