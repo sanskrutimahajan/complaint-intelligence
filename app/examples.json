@@ -1,0 +1,23 @@
+[
+  {
+    "kind": "auto",
+    "label": "Auto-routed example",
+    "hint": "A clear complaint the model routes on its own",
+    "complaint_id": "16299918",
+    "text": "In late [REDACTED] , I attempted to open a key bank account online from website and the promotion terms located here : https : //www.key.com/ [REDACTED] [REDACTED] disclosure Unfortunately, I received a webpage error when attempting to open online and I was told to go in branch. When I went in-branch, the banker assured me that they could still apply the promotion code after the fact ( code : [REDACTED] ). When I followed up with the banker, she stated that she was still working it and then ultimately told me that I was denied because I didn't open it online even though she had previously stated I would be eligible. She suggested that I close my account and re-open via online which I did not feel comfortable doing."
+  },
+  {
+    "kind": "low_confidence",
+    "label": "Low-confidence example",
+    "hint": "The model isn't sure, so a person decides",
+    "complaint_id": "17522547",
+    "text": "Attempted to borrow money from Cash App 's \" borrow '' feature. Got told to verify my account, so I tried and then my whole account got closed for \" terms of service violation ''. My direct deposit got returned to my employer leaving my cash app balance at- {$820.00}. Requested information regarding why my account was closed, and got told, \" Yup your account is closed. '' And that's basically it."
+  },
+  {
+    "kind": "risk",
+    "label": "Risk-flagged example",
+    "hint": "Mentions an older consumer, so it always gets a review",
+    "complaint_id": "15429911",
+    "text": "On [REDACTED] / [REDACTED] / [REDACTED] , [REDACTED] / [REDACTED] / [REDACTED] I received a fraudulent text message from a supposedly Wells Fargo saying that my accounts have been tampered with. Upon reviewing my accounts I noticed {$4000.00} has been taken. I informed Wells Fargo and they claim i authorized this, in which I did not. I am a senior citizen and that's all the money I had, considering I am on sick leave."
+  }
+]

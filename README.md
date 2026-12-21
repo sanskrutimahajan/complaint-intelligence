@@ -104,6 +104,35 @@ The CFPB's tags for these groups are optional boxes the consumer ticks; complain
 - **One label set across a CFPB rename.** In Aug 2023 the CFPB renamed several products; old names are mapped to current ones. See [ADR 002](docs/decisions/002-product-labels.md).
 - **Duplicates removed.** 1.1M copy-pasted template complaints are dropped, so the test set has no copies of training complaints.
 
+## Dashboard
+
+A Streamlit complaints desk for the analyst working through the queue. It talks to the routing API over HTTP only, so the demo runs the same code path a bank's other systems would.
+
+![Review queue](docs/images/review_queue.png)
+
+- **Review queue:** complaints waiting for a person, risk-flagged first, then by due date. Filter by risk flag, product or overdue; select a row to open it.
+- **Decision details:** the full complaint, the model's product and confidence, why it was sent to review, and the due date. Confirm or correct the product, with an optional note. Below it, the decision's audit history.
+- **Route a complaint:** paste one in (or pick one of three test-set examples) and see where it goes and why.
+- **Audit log:** every decision and review, filterable, with a CSV download and how often reviewers corrected the model, by product.
+- **About this model:** the model in use and its version, the routing rules, and the comparison table from `make compare`.
+
+Run it locally:
+
+```bash
+make serve       # routing API on http://localhost:8000
+make seed        # about 300 test complaints through the API; safe to re-run
+make dashboard   # complaints desk on http://localhost:8501
+```
+
+Or with Docker, which starts both services (the API needs `artifacts/` from `make train`):
+
+```bash
+docker compose up --build   # API on :8000, dashboard on :8501
+make seed                    # from the host, once the API is up
+```
+
+The demo moves each test complaint's date received into the last three weeks, so due dates mean something (the originals are from 2025). Demo reviews use the product the CFPB recorded as the reviewer's answer. See [ADR 008](docs/decisions/008-complaints-desk.md).
+
 ## Getting started
 
 ```bash
@@ -115,6 +144,8 @@ make prompt-gemini       # Gemini free tier, few-shot (needs GEMINI_API_KEY, see
 make prompt-gemini-zero  # Gemini zero-shot, once few-shot has finished
 make compare             # results table, confusion matrices, production-model choice
 make serve          # API at http://localhost:8000/docs
+make seed           # demo data through the API
+make dashboard      # complaints desk at http://localhost:8501
 make test           # run the tests
 ```
 
@@ -134,10 +165,12 @@ No time for the full download? Run `make sample && make data-sample && make trai
 - The 60% confidence threshold was fixed by judgement, not tuned.
 - The record-lookup result (23% review queue) is an optimistic upper bound: real bank records would flag more customers than the self-reported tags.
 - Near-duplicate templates (copies with small edits) are not removed.
+- The service stores complaint text so reviewers can read it. A bank would store a reference to its own complaint record instead; keeping the text is acceptable here only because CFPB narratives are public and redacted.
+- The dashboard has no sign-in: the reviewer types their name. A real deployment would take the identity from the bank's single sign-on.
 - Only complaints whose consumers agreed to publish their story are included.
 
 ## Roadmap
 
 - **Phase 2:** a fine-tuned encoder and a LoRA small LLM, compared with the prompting rows on the same sample.
-- **Phase 3:** emerging-issue spike alerts and a Streamlit complaints-desk dashboard.
+- **Phase 3:** the complaints-desk dashboard (done), then emerging-issue spike alerts added to it.
 - **Phase 4:** public demo.

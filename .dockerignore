@@ -1,0 +1,15 @@
+# Keep the build context small and secret-free: the image needs only pyproject, src/, app/ and .streamlit/.
+.env
+.env.*
+.git
+.venv
+data
+artifacts
+mlruns
+notebooks
+tests
+docs
+**/__pycache__
+**/*.pyc
+*.egg-info
+.DS_Store

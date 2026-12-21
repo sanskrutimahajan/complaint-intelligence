@@ -1,4 +1,4 @@
-.PHONY: install sample data validate-data data-sample train prompt-ollama prompt-gemini prompt-gemini-zero compare test serve docker
+.PHONY: install sample data validate-data data-sample train prompt-ollama prompt-gemini prompt-gemini-zero compare test serve dashboard seed docker
 
 install:
 	pip install -e ".[dev]"
@@ -35,8 +35,14 @@ compare:   ## one results table + confusion matrices; picks the production route
 test:
 	pytest -q
 
-serve:
+serve:   ## routing API on :8000
 	uvicorn complaint_intel.service.app:app --reload
+
+dashboard:   ## complaints desk on :8501 (needs the API: make serve)
+	streamlit run app/dashboard.py
+
+seed:   ## about 300 test complaints through the API, some reviewed; safe to re-run
+	python scripts/seed_demo.py
 
 docker:
 	docker compose up --build
