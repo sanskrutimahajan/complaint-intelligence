@@ -22,7 +22,7 @@ def _flags_from_masks(masks: dict[str, np.ndarray]) -> list[list[str]]:
     return [[f for f, m in masks.items() if m[i]] for i in range(n)]
 
 
-def tradeoff_report(router, flagger: RiskFlagger, val: pd.DataFrame,
+def tradeoff_report(router, flagger: RiskFlagger, val: pd.DataFrame, min_confidence: float | None = None,
                     grid: Sequence[tuple[float, float]] = DEFAULT_GRID) -> dict:
     """Per-flag skill, and the routing outcome for each (older_american, servicemember) target pair.
 
@@ -31,6 +31,7 @@ def tradeoff_report(router, flagger: RiskFlagger, val: pd.DataFrame,
       for a bank looking up customer status in its own records.
     * ``no_flags``: confidence-only routing, which shows how much of the queue the flags cause.
     """
+    min_confidence = ROUTING.min_confidence if min_confidence is None else min_confidence
     texts = val["text"].tolist()
     y_true = val["product"].tolist()
     pred, conf = predict(router, texts)
@@ -41,7 +42,7 @@ def tradeoff_report(router, flagger: RiskFlagger, val: pd.DataFrame,
     skill = {f: {k: m[k] for k in ("base_rate", "pr_auc", "roc_auc")} for f, m in skill.items()}
 
     def outcome(masks: dict[str, np.ndarray]) -> dict:
-        r = auto_route_metrics(y_true, pred, conf, _flags_from_masks(masks), ROUTING.min_confidence)
+        r = auto_route_metrics(y_true, pred, conf, _flags_from_masks(masks), min_confidence)
         return {
             "flag_rates": {f: float(m.mean()) for f, m in masks.items()},
             "precision": {f: float(labels[f][m].mean()) if m.any() else 0.0 for f, m in masks.items()},
@@ -56,8 +57,7 @@ def tradeoff_report(router, flagger: RiskFlagger, val: pd.DataFrame,
 
     return {
         "split": "validation",
-        "min_confidence": ROUTING.min_confidence,
-        "min_confidence_tuned": False,
+        "min_confidence": min_confidence,
         "skill": skill,
         "grid": rows,
         "record_lookup": {"note": "optimistic upper bound: CFPB tags as perfect flags",

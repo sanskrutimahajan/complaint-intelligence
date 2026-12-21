@@ -1,5 +1,8 @@
 """Train the baseline router and risk flagger, evaluate on the newest complaints, log to MLflow.
 
+This is v0.1: the raw, uncalibrated model at the original 0.60 threshold. ``make calibrate``
+(complaint_intel.calibrate) builds v0.2 on top of it; re-run it after re-training.
+
 Order matters: models are fit on train, thresholds and the trade-off report use validation only,
 and the test set is scored last.
 
@@ -14,7 +17,7 @@ import argparse
 import json
 import os
 
-from complaint_intel.config import PATHS, RISK, ROUTING
+from complaint_intel.config import PATHS, RISK, UNCALIBRATED_MIN_CONFIDENCE
 from complaint_intel.data.prepare import load_split
 from complaint_intel.eval.metrics import auto_route_metrics, latency_ms, risk_metrics, routing_metrics
 from complaint_intel.eval.risk_tradeoff import tradeoff_report
@@ -41,7 +44,7 @@ def train_and_evaluate(reuse_models: bool = False) -> dict:
 
     # 2. Validation only: per-flag thresholds and the trade-off report.
     thresholds = flagger.tune_thresholds(val["text"], {f: val[c] for f, c in risk_cols.items()}, RISK.target_recall)
-    TRADEOFF_PATH.write_text(json.dumps(tradeoff_report(router, flagger, val), indent=2))
+    TRADEOFF_PATH.write_text(json.dumps(tradeoff_report(router, flagger, val, UNCALIBRATED_MIN_CONFIDENCE), indent=2))
 
     # 3. Test set, scored once with everything fixed.
     texts = test["text"].tolist()
@@ -54,7 +57,7 @@ def train_and_evaluate(reuse_models: bool = False) -> dict:
         "params": router.params,
         "rows": {"train": len(train), "val": len(val), "test": len(test)},
         "routing": routing_metrics(test["product"], y_pred, router.classes_),
-        "auto_route": auto_route_metrics(test["product"], y_pred, conf, flags, ROUTING.min_confidence),
+        "auto_route": auto_route_metrics(test["product"], y_pred, conf, flags, UNCALIBRATED_MIN_CONFIDENCE),
         "latency": latency_ms(router.predict_proba, texts),
         "cost_per_1k_usd": 0.0,  # runs locally on CPU
         "risk": {
@@ -79,7 +82,7 @@ def log_to_mlflow(metrics: dict) -> None:
     mlflow.set_tracking_uri(os.environ.get("MLFLOW_TRACKING_URI", f"sqlite:///{PATHS.artifacts_dir / 'mlflow.db'}"))
     mlflow.set_experiment("complaint-routing")
     with mlflow.start_run(run_name=metrics["model"]):
-        mlflow.log_params({**metrics["params"], "min_confidence": ROUTING.min_confidence,
+        mlflow.log_params({**metrics["params"], "min_confidence": UNCALIBRATED_MIN_CONFIDENCE,
                            **{f"target_recall_{f}": t for f, t in RISK.target_recall.items()}})
         ar = metrics["auto_route"]
         mlflow.log_metrics(

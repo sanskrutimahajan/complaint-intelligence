@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { decision, fakeApi } from "@/test/fixtures";
+import { AuditLog } from "./AuditLog";
 import { DeadlineRail } from "./DeadlineRail";
 import { QueueTable } from "./QueueTable";
 import { ReviewDesk } from "./ReviewDesk";
@@ -79,6 +80,25 @@ describe("QueueTable", () => {
     expect(screen.getAllByTestId("queue-row")).toHaveLength(5);
     await userEvent.selectOptions(screen.getByLabelText("Show"), "overdue");
     expect(screen.getAllByTestId("queue-row")).toHaveLength(1);
+  });
+});
+
+describe("Channel", () => {
+  it("shows how each complaint came in, in the queue", () => {
+    render(<QueueTable items={[decision({ channel: "Phone" }), decision({ channel: null })]} selectedId={null} onSelect={() => {}} />);
+    expect(screen.getAllByText(/^Via /)).toHaveLength(1);
+    expect(screen.getByText("Via phone")).toBeInTheDocument();
+  });
+
+  it("filters the audit log by channel", async () => {
+    const page = { items: [decision({ channel: "Phone", status: "reviewed", outcome: "confirmed", reviewer: "Ana" })], total: 1, limit: 25, offset: 0 };
+    const api = fakeApi([], { audit: vi.fn(async () => page) });
+    render(<AuditLog client={api} />);
+    await screen.findByText("Via phone");
+    await userEvent.selectOptions(screen.getByLabelText("Channel"), "Phone");
+    await waitFor(() => expect(api.audit).toHaveBeenLastCalledWith({ channel: "Phone" }, 25, 0));
+    expect(screen.getByRole("link", { name: "Download CSV" })).toHaveAttribute("href", "http://api/audit?format=csv");
+    expect(api.auditCsvUrl).toHaveBeenLastCalledWith({ channel: "Phone" });
   });
 });
 

@@ -80,11 +80,49 @@ class SelectionConfig:
     bootstrap_seed: int = 0
 
 
+def routing_policy_path() -> Path:
+    """Written by ``make calibrate``: which model version serves, and the threshold tuned for it (ADR 009)."""
+    return _path("CI_ARTIFACTS_DIR", ROOT / "artifacts") / "routing_policy.json"
+
+
+def load_routing_policy(path: Path | None = None) -> dict:
+    import json
+
+    path = path or routing_policy_path()
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+# v0.1's threshold on raw (uncalibrated) scores. train.py keeps using it, because the model it
+# trains is uncalibrated; the tuned threshold belongs to the calibrated model only.
+UNCALIBRATED_MIN_CONFIDENCE = 0.60
+
+
+def _min_confidence() -> float:
+    """Env override, else the threshold tuned with the calibrated model, else the original 0.60."""
+    if os.environ.get("CI_MIN_CONFIDENCE"):
+        return float(os.environ["CI_MIN_CONFIDENCE"])
+    return float(load_routing_policy().get("min_confidence", UNCALIBRATED_MIN_CONFIDENCE))
+
+
 @dataclass(frozen=True)
 class RoutingConfig:
     # Below this confidence the complaint goes to human review instead of auto-routing.
-    # Fixed at 0.60 by judgement; it has not been tuned (README limitations).
-    min_confidence: float = float(os.environ.get("CI_MIN_CONFIDENCE", 0.60))
+    # v0.1 used 0.60, fixed by judgement on uncalibrated scores. From v0.2 it is tuned on the second
+    # half of validation with calibrated confidence and read from artifacts/routing_policy.json (ADR 009).
+    min_confidence: float = field(default_factory=_min_confidence)
+    # Rule for tuning it (ADR 009): the lowest threshold at which
+    #   1. complaints routed without review are at least 95% right, judged by the LOWER end of a
+    #      bootstrap 95% interval on the tuning half of validation, so it holds with margin; and
+    #   2. every product's auto-routed complaints are at least 85% right, so small products aren't
+    #      misrouted while the overall number looks fine. Products with fewer than 50 auto-routed
+    #      complaints are reported but don't decide.
+    # Why 95%: a misrouted complaint bounces between teams and eats into the 15-day deadline. These are
+    # business choices; a bank sets its own with the env vars below. If the target sends too much to
+    # review, that is reported, and the target is kept.
+    target_auto_route_accuracy: float = float(os.environ.get("CI_TARGET_AUTO_ROUTE_ACCURACY", 0.95))
+    min_product_accuracy: float = float(os.environ.get("CI_MIN_PRODUCT_ACCURACY", 0.85))
+    min_product_rows: int = int(os.environ.get("CI_MIN_PRODUCT_ROWS", 50))
+    bootstrap_samples: int = int(os.environ.get("CI_BOOTSTRAP_SAMPLES", 1000))
 
 
 @dataclass(frozen=True)

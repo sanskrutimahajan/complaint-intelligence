@@ -43,6 +43,13 @@ export function AboutModel({ client = defaultApi }: { client?: Api }) {
         <h2 id="rules" className="text-base font-semibold">Routing rules</h2>
         <ul className="mt-2 list-disc space-y-1.5 pl-5">
           <li>A complaint is routed without review only when the model&apos;s confidence is at least {r.min_confidence.toFixed(2)} and no risk flag is raised. Everything else goes to a reviewer.</li>
+          {m.calibration && r.target_auto_route_accuracy != null && r.min_product_accuracy != null && (
+            <li>
+              Confidence is calibrated ({m.calibration.method}), so it reads as a chance of being right. The threshold is the lowest at which
+              complaints routed without review were at least {Math.round(r.target_auto_route_accuracy * 100)}% right on held-out data, and
+              every product at least {Math.round(r.min_product_accuracy * 100)}% right.
+            </li>
+          )}
           <li>Risk flags are tuned to catch a set share of true cases: {targets}. In production the bank&apos;s own records would set these, with the text model as a fallback.</li>
           <li>The response is due {r.response_days} days after the complaint is received.</li>
         </ul>

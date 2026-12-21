@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { type Api, ApiError, api as defaultApi } from "@/lib/api";
 import type { RouteResult } from "@/lib/types";
-import { flagLabel, formatDay, whyHere } from "@/lib/desk";
+import { CHANNELS, flagLabel, formatConfidence, formatDay, whyHere } from "@/lib/desk";
 import examples from "@/data/examples.json";
 
 /** Paste a complaint and see where the service sends it, and why. It goes through the same API as live traffic. */
@@ -15,6 +15,7 @@ export function RouteForm({ client = defaultApi }: { client?: Api }) {
   const [result, setResult] = useState<RouteResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [channel, setChannel] = useState<string>("Web");
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -26,7 +27,7 @@ export function RouteForm({ client = defaultApi }: { client?: Api }) {
     setError(null);
     try {
       const id = complaintId.trim() || `DESK-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
-      setResult(await client.route(id, text.trim(), received || undefined));
+      setResult(await client.route(id, text.trim(), received || undefined, channel || undefined));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : String(err));
     } finally {
@@ -59,7 +60,7 @@ export function RouteForm({ client = defaultApi }: { client?: Api }) {
           Complaint text
         </label>
         <textarea id="route-text" className="field min-h-56 font-serif text-[17px] leading-[1.6]" value={text} onChange={(e) => setText(e.target.value)} />
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
           <div>
             <label htmlFor="route-id" className="label">
               Complaint ID <span className="font-normal text-ink-muted">(optional)</span>
@@ -71,6 +72,19 @@ export function RouteForm({ client = defaultApi }: { client?: Api }) {
               Date received <span className="font-normal text-ink-muted">(optional)</span>
             </label>
             <input id="route-date" type="date" className="field" value={received} onChange={(e) => setReceived(e.target.value)} />
+          </div>
+          <div>
+            <label htmlFor="route-channel" className="label">
+              Submitted via
+            </label>
+            <select id="route-channel" className="field" value={channel} onChange={(e) => setChannel(e.target.value)}>
+              <option value="">Not known</option>
+              {CHANNELS.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
         {error && (
@@ -101,8 +115,8 @@ export function RouteForm({ client = defaultApi }: { client?: Api }) {
             <div>
               <dt className="text-sm text-ink-muted">Model&apos;s best guess</dt>
               <dd>
-                {result.product}, confidence {result.confidence.toFixed(2)}
-                {result.runner_up && <span className="text-ink-muted"> (next: {result.runner_up}, {(result.runner_up_confidence ?? 0).toFixed(2)})</span>}
+                {result.product}, confidence {formatConfidence(result.confidence)}
+                {result.runner_up && <span className="text-ink-muted"> (next: {result.runner_up}, {formatConfidence(result.runner_up_confidence)})</span>}
               </dd>
             </div>
             <div>

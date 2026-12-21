@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decision } from "@/test/fixtures";
 import {
+  formatConfidence,
   headingText,
   historySentences,
   nextAfter,
@@ -86,8 +87,12 @@ describe("responseText", () => {
 
 describe("wording", () => {
   it("explains why a complaint is in the queue", () => {
-    expect(whyHere(decision({ risk_flags: ["older_american"], confidence: 0.9 }))).toBe("Risk flag: Older American");
+    expect(whyHere(decision({ risk_flags: ["older_american"], confidence: 0.9, reasons: ["risk flags: older_american"] }))).toBe(
+      "Risk flag: Older American",
+    );
     expect(whyHere(decision({ confidence: 0.42 }))).toBe("Confidence below 0.60");
+    // A v0.2 decision carries its own, higher threshold; the desk shows the one that applied.
+    expect(whyHere(decision({ confidence: 0.9, reasons: ["low confidence (0.90 < 0.95)"] }))).toBe("Confidence below 0.95");
     expect(whyHere(decision({ risk_flags: ["older_american", "servicemember"], confidence: 0.5 }))).toBe(
       "Risk flags: Older American, Servicemember; confidence below 0.60",
     );
@@ -117,6 +122,12 @@ describe("wording", () => {
     expect(headingText(1)).toBe("1 complaint is waiting for a reviewer.");
     expect(subheadingText(17, 0.4667)).toBe("17 are past their response date. 47% of today's complaints were routed without review.");
     expect(subheadingText(1, null)).toBe("1 is past its response date. No complaints have been routed today yet.");
+  });
+  it("rounds confidence down for display, so it never seems to clear a threshold it missed", () => {
+    expect(formatConfidence(0.9497)).toBe("0.94");
+    expect(formatConfidence(0.95)).toBe("0.95");
+    expect(formatConfidence(0.4)).toBe("0.40");
+    expect(formatConfidence(null)).toBe("0.00");
   });
   it("picks the next complaint after one leaves", () => {
     const q = [decision({ id: 1 }), decision({ id: 2 }), decision({ id: 3 })];

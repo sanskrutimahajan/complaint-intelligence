@@ -16,8 +16,9 @@ Dates: test complaints are from 2025, so their real due dates are long past. Eac
 moved into the last 19 days (fixed per complaint ID), so the queue shows a realistic mix of "Due in 5 days" and
 a few overdue ones. Only the demo's dates change; the text and labels are the CFPB's.
 
-Channel: the mirror doesn't carry how a complaint was submitted, so every demo complaint is sent with channel
-"Web" (the CFPB's online portal, where consumers write the narratives the desk shows).
+Channel: each complaint's CFPB "Submitted via" value, joined from the official CSV in prepare.py. Every
+published narrative comes from the CFPB's web form, so in practice they are all "Web"; unmatched ones are sent
+without a channel.
 
 ``--write-examples`` also picks the three example complaints on the Route page (dashboard/src/data/examples.json).
 """
@@ -60,6 +61,13 @@ def demo_date(complaint_id: str, today: date) -> date:
     return today - timedelta(days=_h(complaint_id) % (MAX_AGE_DAYS + 1))
 
 
+def _channel(row) -> str | None:
+    from complaint_intel.data.schema import CHANNELS
+
+    value = getattr(row, "channel", None)
+    return value if value in CHANNELS else None
+
+
 def seed(api_url: str, n: int, review_share: float, seed_: int) -> dict:
     from complaint_intel.data.prepare import load_split
 
@@ -74,7 +82,8 @@ def seed(api_url: str, n: int, review_share: float, seed_: int) -> dict:
         for i, row in enumerate(sample.itertuples(index=False), 1):
             cid = str(row.complaint_id)
             r = http.post("/route", json={"complaint_id": cid, "text": row.text,
-                                          "date_received": demo_date(cid, today).isoformat(), "channel": "Web"})
+                                          "date_received": demo_date(cid, today).isoformat(),
+                                          "channel": _channel(row)})
             r.raise_for_status()
             body = r.json()
             counts["already_there" if body.get("duplicate") else "routed"] += 1

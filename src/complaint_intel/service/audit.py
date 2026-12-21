@@ -61,7 +61,7 @@ _ADDED_COLUMNS = {
 }
 
 OUTCOMES = ("routed", "waiting", "confirmed", "corrected")
-CSV_COLUMNS = ["decision_id", "created_at", "complaint_id", "model", "model_version", "product", "confidence",
+CSV_COLUMNS = ["decision_id", "created_at", "complaint_id", "channel", "model", "model_version", "product", "confidence",
                "runner_up", "runner_up_confidence", "risk_flags", "action", "reasons", "due_date", "status",
                "outcome", "reviewer", "final_product", "reviewed_at", "review_note"]
 
@@ -202,7 +202,8 @@ class AuditLog:
         return out
 
     @staticmethod
-    def _filters(action: str | None, outcome: str | None, product: str | None) -> tuple[str, tuple]:
+    def _filters(action: str | None, outcome: str | None, product: str | None,
+                 channel: str | None = None) -> tuple[str, tuple]:
         clauses, params = [], []
         if action:
             clauses.append("d.action = ?")
@@ -213,13 +214,16 @@ class AuditLog:
         if product:
             clauses.append("d.product = ?")
             params.append(product)
+        if channel:
+            clauses.append("c.channel = ?")
+            params.append(channel)
         return ("WHERE " + " AND ".join(clauses) if clauses else ""), tuple(params)
 
     @_serialized
     def search(self, action: str | None = None, outcome: str | None = None, product: str | None = None,
-               limit: int = 50, offset: int = 0, today: date | None = None) -> dict:
+               limit: int = 50, offset: int = 0, today: date | None = None, channel: str | None = None) -> dict:
         """One page of the log, newest first, with the total that matches the filters."""
-        where, params = self._filters(action, outcome, product)
+        where, params = self._filters(action, outcome, product, channel)
         total = self.conn.execute(f"SELECT COUNT(*) {_FROM} {where}", params).fetchone()[0]
         items = [self._row(r, today) for r in self._select(where, params, limit=limit, offset=offset)]
         return {"items": items, "total": total, "limit": limit, "offset": offset}
@@ -229,9 +233,10 @@ class AuditLog:
         return self.search(limit=limit, today=today)["items"]
 
     @_serialized
-    def to_csv(self, action: str | None = None, outcome: str | None = None, product: str | None = None) -> str:
+    def to_csv(self, action: str | None = None, outcome: str | None = None, product: str | None = None,
+               channel: str | None = None) -> str:
         """Every matching decision (no paging), one row each, for auditors."""
-        where, params = self._filters(action, outcome, product)
+        where, params = self._filters(action, outcome, product, channel)
         buf = io.StringIO()
         w = csv.DictWriter(buf, fieldnames=CSV_COLUMNS, extrasaction="ignore")
         w.writeheader()

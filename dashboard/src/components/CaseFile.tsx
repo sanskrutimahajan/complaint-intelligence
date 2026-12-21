@@ -1,8 +1,9 @@
 import type { Decision } from "@/lib/types";
-import { MIN_CONFIDENCE, flagLabel, flagSentence, formatDay, isLowConfidence, responseText, toneClass } from "@/lib/desk";
+import { flagLabel, flagSentence, formatConfidence, formatDay, lowConfidenceThreshold, responseText, toneClass } from "@/lib/desk";
 
 /** The complaint itself and why it came to this reviewer. */
-export function CaseFile({ decision: d, minConfidence = MIN_CONFIDENCE }: { decision: Decision; minConfidence?: number }) {
+export function CaseFile({ decision: d }: { decision: Decision }) {
+  const minConfidence = lowConfidenceThreshold(d);
   const response = responseText(d.days_left);
   const channel = d.channel ? ` via ${d.channel.toLowerCase()}` : "";
   return (
@@ -34,10 +35,10 @@ export function CaseFile({ decision: d, minConfidence = MIN_CONFIDENCE }: { deci
         <div className="rounded-[6px] border border-panel-border p-3">
           <p className="text-sm text-ink-muted">Model&apos;s best guess</p>
           <p className="mt-1 font-semibold">{d.product}</p>
-          <p className="text-sm">Confidence {d.confidence.toFixed(2)}</p>
+          <p className="text-sm">Confidence {formatConfidence(d.confidence)}</p>
           {d.runner_up && (
             <p className="mt-1 text-sm text-ink-muted">
-              Next: {d.runner_up}, {(d.runner_up_confidence ?? 0).toFixed(2)}
+              Next: {d.runner_up}, {formatConfidence(d.runner_up_confidence)}
             </p>
           )}
         </div>
@@ -47,7 +48,7 @@ export function CaseFile({ decision: d, minConfidence = MIN_CONFIDENCE }: { deci
             {d.risk_flags.map((f) => (
               <li key={f}>{flagLabel(f)} flag</li>
             ))}
-            {isLowConfidence(d, minConfidence) && <li>Confidence below {minConfidence.toFixed(2)}</li>}
+            {minConfidence !== null && <li>Confidence below {minConfidence.toFixed(2)}</li>}
           </ul>
         </div>
       </div>

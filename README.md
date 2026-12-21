@@ -22,7 +22,7 @@ Complaint-handling and compliance teams at large US banks, card issuers and fint
 
 - **Auto-routing:** reads the complaint text and predicts which of 11 product teams should handle it, with a confidence score.
 - **Risk flags:** gives older Americans and servicemembers added protection by sending their complaints to a person, never straight to a team.
-- **Human in the loop:** complaints the model is unsure about (below 60% confidence) or that carry a risk flag go to a review queue instead of being auto-routed.
+- **Human in the loop:** complaints the model is unsure about or that carry a risk flag go to a review queue instead of being auto-routed. Confidence is calibrated, and the threshold is set so complaints routed without review are at least 95% right.
 - **Audit trail:** every decision and every human correction is logged with the model, time and reasons.
 - **Model comparison:** fine-tuned small models vs. prompting, with a locally hosted open model (Ollama) for when complaint data can't leave the bank, and a hosted API model (Gemini) as an upper-bound reference.
 
@@ -44,18 +44,26 @@ _Architecture diagram coming soon._
 | Size | 1.34M complaints with text, Jan 2023 – Dec 2025, 11 products |
 | Split | By date: 935K train / 200K validation / 200K test (newest) |
 | Risk labels | CFPB tags: Older American (~4%), Servicemember (~8%) |
+| Channel | CFPB "Submitted via", joined from the official file: every complaint with published text came in via the web |
 
 In 2026 the CFPB stopped publishing complaint text. This project therefore uses a pinned public mirror. It was checked against today's official CFPB file: 99.99% of complaints match on ID, date, product, issue and tags. See [ADR 001](docs/decisions/001-data-source.md).
 
 ## Results
 
-### Full system (baseline)
+### Full system
 
 Scored on the 200K newest complaints, which the model never saw in training.
 
-| Approach | Macro-F1 | Auto-routed (accuracy) | Review queue | Risk recall (OA / SM) | p50 / p95 latency | Cost / 1,000 |
+| Model | Macro-F1 | Auto-routed (accuracy) | Review queue | Risk recall (OA / SM) | p50 / p95 latency | Cost / 1,000 |
 |---|---|---|---|---|---|---|
-| TF-IDF + logistic regression | 0.673 | 51.4% (90.3%) | 48.6% | 80% / 60% | 0.3 / 0.7 ms | $0 |
+| v0.1: TF-IDF + logistic regression, raw scores, threshold 0.60 | 0.673 | 51.4% (90.3%) | 48.6% | 80% / 60% | 0.3 / 0.7 ms | $0 |
+| **v0.2: same model, calibrated, threshold 0.95 (in service)** | 0.695 | 23.6% (98.3%) | 76.4% | 81% / 61% | 2.1 / 4.0 ms | $0 |
+
+v0.2 calibrates the model's confidence, so a score of 0.70 means right about 70% of the time. The threshold now comes from a rule: complaints routed without review must be at least 95% right, and so must every product at 85% or more. That makes unreviewed routing far more accurate (98.3%), but it sends about three in four complaints to a person. The model was already fairly well calibrated (test ECE 0.023, now 0.003); the gain is that the threshold means something. See [ADR 009](docs/decisions/009-calibrated-confidence.md).
+
+![Threshold vs share auto-routed and accuracy](docs/images/threshold_tradeoff.png)
+
+The bullets below describe v0.1.
 
 - **Overall:** 81.3% of complaints go to the right team. The strongest products are Credit reporting (0.89 F1) and Mortgage (0.87); the weakest is Debt or credit management (0.21), a small team whose complaints read like credit reporting.
 - **When it acts alone,** it's right 90.3% of the time (macro-F1 0.726). Everything else goes to a person.
@@ -100,7 +108,7 @@ The CFPB's tags for these groups are optional boxes the consumer ticks; complain
 
 - **Split by date, not at random.** The model is always tested on complaints newer than anything it learned from, as it would be in real use.
 - **Risk thresholds chosen on validation, per flag.** Each flag's threshold is set to reach its recall target on validation data; the test set is scored once with everything fixed. See [ADR 003](docs/decisions/003-risk-flag-targets.md).
-- **Uncertain means human.** Below 60% confidence, a complaint is never auto-routed. The auto-route metric uses the same policy code as the live service.
+- **Uncertain means human, with a stated meaning.** Confidence is calibrated on one half of validation, and the threshold is tuned on the other: the lowest one where auto-routed complaints are at least 95% right (bootstrap lower bound) and every product at least 85%. The auto-route metric uses the same policy code as the live service. See [ADR 009](docs/decisions/009-calibrated-confidence.md).
 - **One label set across a CFPB rename.** In Aug 2023 the CFPB renamed several products; old names are mapped to current ones. See [ADR 002](docs/decisions/002-product-labels.md).
 - **Duplicates removed.** 1.1M copy-pasted template complaints are dropped, so the test set has no copies of training complaints.
 
@@ -141,7 +149,8 @@ The demo moves each test complaint's date received into the last three weeks, so
 ```bash
 make install        # install dependencies
 make data           # download the data (~1 GB) and prepare splits
-make train          # train and evaluate, log to MLflow
+make train          # train and evaluate, log to MLflow (v0.1)
+make calibrate      # calibrate confidence, tune the threshold on validation (v0.2, used by the service)
 make prompt-ollama  # prompting comparison with a local model (needs Ollama)
 make prompt-gemini       # Gemini free tier, few-shot (needs GEMINI_API_KEY, see .env.example); run daily
 make prompt-gemini-zero  # Gemini zero-shot, once few-shot has finished
@@ -165,7 +174,9 @@ No time for the full download? Run `make sample && make data-sample && make trai
 - Only two risk types are covered, because those are the only ones the CFPB tags.
 - Risk tags are optional and self-reported, so labels are noisy: an untagged complaint can still come from an older customer or a servicemember. Measured precision is a lower bound.
 - The text flags miss about 20% of tagged older-American and 40% of tagged servicemember complaints; production relies on the bank's records to close that gap.
-- The 60% confidence threshold was fixed by judgement, not tuned.
+- At the 95% target about 76% of complaints go to review. A threshold per product or a stronger model would lower that; neither is done yet.
+- Every complaint with text came in via the web, so nothing here shows how the model does on phone or mail complaints.
+- The prompting models' self-reported confidence is not calibrated; only TF-IDF is calibrated so far (the encoder and LoRA wait for their Colab runs).
 - The record-lookup result (23% review queue) is an optimistic upper bound: real bank records would flag more customers than the self-reported tags.
 - Near-duplicate templates (copies with small edits) are not removed.
 - The service stores complaint text so reviewers can read it. A bank would store a reference to its own complaint record instead; keeping the text is acceptable here only because CFPB narratives are public and redacted.

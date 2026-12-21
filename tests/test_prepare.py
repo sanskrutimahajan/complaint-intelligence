@@ -63,3 +63,29 @@ def test_old_product_names_map_to_current():
     assert current_product("Payday loan, title loan, or personal loan", "Title loan") == (
         "Payday loan, title loan, personal loan, or advance loan")
     assert current_product("Mortgage", "FHA mortgage") == "Mortgage"  # current names pass through
+
+
+def test_channel_joined_from_official_csv(tmp_path):
+    import pandas as pd
+
+    from complaint_intel.data.prepare import attach_channel, data_card
+
+    official = tmp_path / "official.csv"
+    official.write_text("Complaint ID,Submitted via,Product\n1,Web,x\n2,Phone,x\n3,Carrier pigeon,x\n")
+    df = attach_channel(pd.DataFrame({"complaint_id": ["1", "2", "3", "4"]}), official)
+    assert df["channel"].tolist() == ["Web", "Phone", "Unknown", "Unknown"]  # unexpected and unmatched -> Unknown
+    # Data already in the official layout keeps its own value; no CSV means Unknown.
+    assert attach_channel(pd.DataFrame({"complaint_id": ["9"], "channel": ["Referral"]}), None)["channel"].tolist() == ["Referral"]
+    assert attach_channel(pd.DataFrame({"complaint_id": ["9"]}), None)["channel"].tolist() == ["Unknown"]
+
+    part = df.assign(date_received=pd.Timestamp("2025-01-01"), product="x")
+    assert data_card({"test": part})["test"]["channels"] == {"Unknown": 2, "Web": 1, "Phone": 1}
+
+
+def test_metrics_by_channel_only_scores_big_enough_groups():
+    from complaint_intel.eval.metrics import metrics_by_group
+
+    y = ["a"] * 150 + ["b"] * 10
+    out = metrics_by_group(y, y, ["Web"] * 150 + ["Phone"] * 10, ["a", "b"])
+    assert out["Web"]["accuracy"] == 1.0 and out["Web"]["rows"] == 150
+    assert "accuracy" not in out["Phone"] and out["Phone"]["rows"] == 10

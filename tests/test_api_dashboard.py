@@ -58,8 +58,10 @@ def test_products_and_model(client):
     m = client.get("/model").json()
     assert m["name"] and m["display_name"] == "TF-IDF model" and m["version"] == "0.1" and len(m["fingerprint"]) == 12
     assert 0 < m["test_macro_f1"] <= 1
-    assert m["routing_rules"] == {"min_confidence": 0.6, "target_recall": {"older_american": 0.8, "servicemember": 0.6},
-                                  "response_days": 15}
+    # No routing policy in the test artifacts: v0.1, uncalibrated, at 0.60.
+    assert {k: m["routing_rules"][k] for k in ("min_confidence", "target_recall", "response_days")} == {
+        "min_confidence": 0.6, "target_recall": {"older_american": 0.8, "servicemember": 0.6}, "response_days": 15}
+    assert m["calibration"] is None
 
 
 def test_stats_and_audit_follow_a_review(client):
@@ -169,3 +171,24 @@ def test_audit_log_is_safe_under_parallel_requests(tmp_path):
     with ThreadPoolExecutor(16) as pool:
         results = list(pool.map(work, range(400)))
     assert all(r == (want_queue if i % 2 else want_stats) for i, r in enumerate(results))
+
+
+def test_channel_is_stored_returned_and_filterable(client):
+    text = "The bank charged me an overdraft fee twice for the same transaction and will not reverse it."
+    phone = client.post("/route", json={"complaint_id": "CH-1", "text": text, "channel": "Phone"}).json()
+    client.post("/route", json={"complaint_id": "CH-2", "text": text + " Again.", "channel": "Postal mail"})
+    none = client.post("/route", json={"complaint_id": "CH-3", "text": text + " Third time."}).json()
+    assert client.get(f"/audit/{phone['decision_id']}").json()["channel"] == "Phone"
+    assert client.get(f"/audit/{none['decision_id']}").json()["channel"] is None
+    if phone["action"] == "human_review":
+        assert [q["channel"] for q in client.get("/queue").json() if q["id"] == phone["decision_id"]] == ["Phone"]
+
+    page = client.get("/audit", params={"channel": "Phone", "limit": 500}).json()
+    assert page["total"] >= 1 and {r["channel"] for r in page["items"]} == {"Phone"}
+    csv_text = client.get("/audit", params={"channel": "Postal mail", "format": "csv"}).text
+    header, *rows = csv_text.strip().splitlines()
+    assert "channel" in header.split(",") and rows and all("Postal mail" in r for r in rows)
+
+    assert client.post("/route", json={"complaint_id": "CH-4", "text": text, "channel": "Carrier pigeon"}).status_code == 422
+    assert client.get("/audit", params={"channel": "Carrier pigeon"}).status_code == 422
+    assert client.get("/channels").json() == ["Web", "Phone", "Email", "Postal mail", "Referral", "Fax"]

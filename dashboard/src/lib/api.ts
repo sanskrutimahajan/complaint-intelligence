@@ -51,6 +51,7 @@ export interface AuditFilters {
   action?: string;
   outcome?: string;
   product?: string;
+  channel?: string;
 }
 
 function query(params: Record<string, string | number | undefined>): string {
@@ -75,10 +76,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ reviewer, final_product: finalProduct, note: note?.trim() || null }),
     }),
-  route: (complaintId: string, text: string, dateReceived?: string) =>
+  route: (complaintId: string, text: string, dateReceived?: string, channel?: string) =>
     request<RouteResult>("/route", {
       method: "POST",
-      body: JSON.stringify({ complaint_id: complaintId, text, date_received: dateReceived || null, channel: "Web" }),
+      body: JSON.stringify({ complaint_id: complaintId, text, date_received: dateReceived || null, channel: channel || null }),
     }),
 };
 

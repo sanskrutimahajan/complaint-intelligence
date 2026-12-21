@@ -16,7 +16,7 @@ from pathlib import Path
 import pandas as pd
 
 from complaint_intel.config import DATA, PATHS, RISK, DataConfig
-from complaint_intel.data.schema import CFPB_COLUMNS, MIRROR_COLUMNS, REQUIRED, current_product
+from complaint_intel.data.schema import CFPB_COLUMNS, CHANNELS, MIRROR_COLUMNS, REQUIRED, UNKNOWN_CHANNEL, current_product
 
 _REDACTION = re.compile(r"X{2,}")
 _SPACES = re.compile(r"\s+")
@@ -104,6 +104,30 @@ def clean(df: pd.DataFrame, cfg: DataConfig = DATA, stats: dict | None = None) -
     df = add_risk_labels(df)
     return df.sort_values("date_received").reset_index(drop=True)
 
+def attach_channel(df: pd.DataFrame, official_csv: Path | None = PATHS.official_csv) -> pd.DataFrame:
+    """Add ``channel`` (CFPB "Submitted via"): from the data itself if it has it (the official layout),
+    else joined by complaint ID from the official CSV. Anything unmatched or unexpected is "Unknown".
+
+    In practice every published narrative was submitted on the web: the CFPB publishes narratives
+    from its online form, so other channels have (almost) no rows (data card, ADR 009).
+    """
+    if "channel" not in df.columns:
+        df["channel"] = pd.NA
+        if official_csv is not None and Path(official_csv).exists():
+            import duckdb
+
+            con = duckdb.connect()
+            con.register("ids", pd.DataFrame({"complaint_id": df["complaint_id"].astype(str).unique()}))
+            via = con.execute(
+                f"""SELECT o."Complaint ID" AS complaint_id, any_value(o."Submitted via") AS channel
+                    FROM read_csv('{official_csv}', header = true, all_varchar = true) o
+                    JOIN ids ON ids.complaint_id = o."Complaint ID" GROUP BY 1"""
+            ).df()
+            df["channel"] = df["complaint_id"].astype(str).map(dict(zip(via["complaint_id"], via["channel"])))
+    df["channel"] = df["channel"].where(df["channel"].isin(CHANNELS), UNKNOWN_CHANNEL).astype("string")
+    return df
+
+
 def time_split(df: pd.DataFrame, cfg: DataConfig = DATA) -> dict[str, pd.DataFrame]:
     n = len(df)
     i_train = int(n * cfg.train_frac)
@@ -117,7 +141,12 @@ def time_split(df: pd.DataFrame, cfg: DataConfig = DATA) -> dict[str, pd.DataFra
 
 
 def data_card(splits: dict[str, pd.DataFrame], cleaning: dict | None = None) -> dict:
-    card = {"cleaning_rows_dropped": cleaning or {}}
+    card = {
+        "cleaning_rows_dropped": cleaning or {},
+        "channel_note": "Channel is CFPB 'Submitted via', joined from the official CSV by complaint ID. "
+                        "The CFPB publishes narratives from its web form, so nearly every complaint here is "
+                        "'Web'; other channels have too few rows (or none) to evaluate.",
+    }
     for name, part in splits.items():
         card[name] = {
             "rows": len(part),
@@ -125,13 +154,15 @@ def data_card(splits: dict[str, pd.DataFrame], cleaning: dict | None = None) -> 
             "date_max": str(part["date_received"].max().date()) if len(part) else None,
             "products": part["product"].value_counts().to_dict(),
             "risk_rates": {c: round(float(part[c].mean()), 4) for c in part.columns if c.startswith("risk_")},
+            "channels": part["channel"].value_counts().to_dict() if "channel" in part.columns else {},
         }
     return card
 
 
-def run(raw_path: Path, out_dir: Path, cfg: DataConfig = DATA) -> dict[str, pd.DataFrame]:
+def run(raw_path: Path, out_dir: Path, cfg: DataConfig = DATA,
+        official_csv: Path | None = None) -> dict[str, pd.DataFrame]:
     stats: dict = {}
-    splits = time_split(clean(load_raw(raw_path), cfg, stats), cfg)
+    splits = time_split(attach_channel(clean(load_raw(raw_path), cfg, stats), official_csv), cfg)
     out_dir.mkdir(parents=True, exist_ok=True)
     for name, part in splits.items():
         part.to_parquet(out_dir / f"{name}.parquet", index=False) if _has_parquet() else part.to_csv(
@@ -163,7 +194,11 @@ def main() -> None:
     src = PATHS.sample_csv if args.sample else PATHS.raw_parquet
     # The synthetic sample has its own dates, so it uses the relative window.
     cfg = DataConfig(min_class_count=5, date_min=None, date_max=None) if args.sample else DATA
-    splits = run(src, PATHS.processed_dir, cfg)
+    # Real data takes its channel from the official CSV (make validate-data downloads it); the sample has none.
+    official = None if args.sample else PATHS.official_csv
+    if official is not None and not official.exists():
+        print(f"No official CSV at {official}: channel will be 'Unknown'. Run make validate-data to fetch it.")
+    splits = run(src, PATHS.processed_dir, cfg, official)
     for name, part in splits.items():
         print(f"{name:5s}: {len(part):>7,} rows")
     print(f"Data card: {PATHS.processed_dir / 'data_card.json'}")

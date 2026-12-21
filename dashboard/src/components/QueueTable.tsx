@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { Decision } from "@/lib/types";
-import { type QueueFilter, filterQueue, responseText, toneClass, whyHere } from "@/lib/desk";
+import { filterQueue, formatConfidence, responseText, toneClass, type QueueFilter, whyHere } from "@/lib/desk";
 
 export const PAGE_SIZE = 8;
 
@@ -95,10 +95,11 @@ export function QueueTable({ items, selectedId, leavingIds, onSelect }: Props) {
                     >
                       <span className="block font-semibold">#{d.complaint_id}</span>
                       <span className="block text-ink-muted">{d.product}</span>
+                      {d.channel && <span className="block text-sm text-ink-muted">Via {d.channel.toLowerCase()}</span>}
                     </button>
                   </td>
                   <td className={`whitespace-nowrap px-3 py-3 ${toneClass[response.tone]}`}>{response.text}</td>
-                  <td className="px-3 py-3 text-right">{d.confidence.toFixed(2)}</td>
+                  <td className="px-3 py-3 text-right">{formatConfidence(d.confidence)}</td>
                   <td className="px-5 py-3">{whyHere(d)}</td>
                 </tr>
               );

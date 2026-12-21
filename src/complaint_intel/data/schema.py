@@ -14,6 +14,7 @@ CFPB_COLUMNS = {
     "Company": "company",
     "State": "state",
     "Tags": "tags",
+    "Submitted via": "channel",
 }
 
 MIRROR_COLUMNS = {
@@ -29,6 +30,11 @@ MIRROR_COLUMNS = {
 }
 
 REQUIRED = ["complaint_id", "date_received", "product", "text"]
+
+# CFPB "Submitted via" values. The mirror has no such column; prepare.py joins it from the official
+# CSV by complaint ID. Complaints it can't match are "Unknown".
+CHANNELS = ["Web", "Phone", "Email", "Postal mail", "Referral", "Fax"]
+UNKNOWN_CHANNEL = "Unknown"
 
 # CFPB renamed several products on 2023-08-25. Old (product, sub-product) -> current product,
 # so one label set covers the whole window (ADR 002). None matches any sub-product.

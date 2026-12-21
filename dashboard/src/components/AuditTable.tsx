@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Decision } from "@/lib/types";
-import { actionLabel, formatWhen, outcomeView } from "@/lib/desk";
+import { actionLabel, formatConfidence, formatWhen, outcomeView } from "@/lib/desk";
 
 const OUTCOME_TONE = {
   cleared: "font-semibold text-cleared",
@@ -36,9 +36,10 @@ export function AuditTable({ rows, loading, timeZone }: { rows: Decision[]; load
                   ) : (
                     <span className="font-semibold">#{d.complaint_id}</span>
                   )}
+                  {d.channel && <span className="block text-sm text-ink-muted">Via {d.channel.toLowerCase()}</span>}
                 </td>
                 <td className="px-3 py-2.5">
-                  {d.product} <span className="text-ink-muted">· {d.confidence.toFixed(2)}</span>
+                  {d.product} <span className="text-ink-muted">· {formatConfidence(d.confidence)}</span>
                 </td>
                 <td className="px-3 py-2.5">{actionLabel(d.action)}</td>
                 <td className="px-5 py-2.5">

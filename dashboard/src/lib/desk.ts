@@ -3,7 +3,8 @@ import type { Decision, Outcome } from "./types";
 
 export const RESPONSE_DAYS = 15;
 export const DUE_SOON_DAYS = 3;
-export const MIN_CONFIDENCE = 0.6;
+/** CFPB "Submitted via" values, as the API accepts them (GET /channels). */
+export const CHANNELS = ["Web", "Phone", "Email", "Postal mail", "Referral", "Fax"] as const;
 
 // ---------------------------------------------------------------- wording helpers
 
@@ -37,13 +38,29 @@ export const toneClass: Record<Tone, string> = {
   normal: "text-ink",
 };
 
-export const isLowConfidence = (d: Pick<Decision, "confidence">, min = MIN_CONFIDENCE) => d.confidence < min;
+/** The confidence threshold this decision fell below, read from its own recorded reason
+ * ("low confidence (0.42 < 0.60)"), or null. Each decision keeps the threshold in force when it was made:
+ * v0.1 used 0.60 on raw scores, v0.2 a tuned threshold on calibrated ones, so the desk never recomputes it. */
+export function lowConfidenceThreshold(d: Pick<Decision, "reasons">): number | null {
+  for (const r of d.reasons ?? []) {
+    const m = /^low confidence \([\d.]+ < ([\d.]+)\)$/.exec(r);
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
 
-/** "Risk flag: Older American", "Confidence below 0.60", or both. */
-export function whyHere(d: Pick<Decision, "risk_flags" | "confidence">, min = MIN_CONFIDENCE): string {
+/** Confidence to two decimals, rounded DOWN: 0.9497 shows as 0.94, never as 0.95, so a shown score
+ * never appears to clear a threshold it missed. */
+export const formatConfidence = (x: number | null | undefined) => (Math.floor((x ?? 0) * 100 + 1e-9) / 100).toFixed(2);
+
+export const isLowConfidence = (d: Pick<Decision, "reasons">) => lowConfidenceThreshold(d) !== null;
+
+/** "Risk flag: Older American", "Confidence below 0.95", or both. */
+export function whyHere(d: Pick<Decision, "risk_flags" | "reasons">): string {
   const parts: string[] = [];
+  const min = lowConfidenceThreshold(d);
   if (d.risk_flags.length) parts.push(`Risk flag${d.risk_flags.length > 1 ? "s" : ""}: ${d.risk_flags.map(flagLabel).join(", ")}`);
-  if (isLowConfidence(d, min)) parts.push(`${parts.length ? "confidence" : "Confidence"} below ${min.toFixed(2)}`);
+  if (min !== null) parts.push(`${parts.length ? "confidence" : "Confidence"} below ${min.toFixed(2)}`);
   return parts.join("; ") || "Sent to review";
 }
 

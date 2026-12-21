@@ -108,3 +108,21 @@ def save_predictions(name: str, complaint_ids, y_true, y_pred) -> "Path":
     out.parent.mkdir(parents=True, exist_ok=True)
     pd.DataFrame({"complaint_id": [str(c) for c in complaint_ids], "y_true": list(y_true), "y_pred": list(y_pred)}).to_parquet(out, index=False)
     return out
+
+
+def metrics_by_group(y_true: Sequence[str], y_pred: Sequence[str], groups: Sequence[str], labels: Sequence[str],
+                     min_rows: int = 100) -> dict:
+    """Accuracy and macro-F1 per group (e.g. channel). Groups under ``min_rows`` are counted but not scored:
+    a score on a handful of complaints would look like evidence and isn't."""
+    yt, yp, g = np.asarray(y_true), np.asarray(y_pred), np.asarray(groups)
+    out = {}
+    for name in sorted(set(g), key=lambda x: -int((g == x).sum())):
+        m = g == name
+        row: dict = {"rows": int(m.sum())}
+        if m.sum() >= min_rows:
+            row["accuracy"] = float(np.mean(yt[m] == yp[m]))
+            row["macro_f1"] = float(f1_score(yt[m], yp[m], labels=list(labels), average="macro", zero_division=0))
+        else:
+            row["note"] = f"fewer than {min_rows} complaints: not scored"
+        out[str(name)] = row
+    return out

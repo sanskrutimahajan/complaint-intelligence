@@ -90,7 +90,15 @@ export interface ModelInfo {
   trained_at: string;
   test_macro_f1: number | null;
   test_accuracy: number | null;
-  routing_rules: { min_confidence: number; target_recall: Record<string, number>; response_days: number };
+  routing_rules: {
+    min_confidence: number;
+    target_recall: Record<string, number>;
+    response_days: number;
+    threshold_rule?: string | null;
+    target_auto_route_accuracy?: number | null;
+    min_product_accuracy?: number | null;
+  };
+  calibration?: { method: string | null; test_ece_before: number | null; test_ece_after: number | null } | null;
   comparison: {
     rows: ComparisonRow[];
     decision: { model: string | null; reason: string };

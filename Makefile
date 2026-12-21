@@ -1,4 +1,4 @@
-.PHONY: install sample data validate-data data-sample train prompt-ollama prompt-gemini prompt-gemini-zero compare test serve dashboard dashboard-install dashboard-test dashboard-e2e seed docker
+.PHONY: install sample data validate-data data-sample train calibrate calibrate-encoder calibrate-lora prompt-ollama prompt-gemini prompt-gemini-zero compare test serve dashboard dashboard-install dashboard-test dashboard-e2e seed docker
 
 install:
 	pip install -e ".[dev]"
@@ -19,6 +19,15 @@ data-sample:     ## synthetic sample, for a quick smoke run
 
 train:
 	python -m complaint_intel.train
+
+calibrate:   ## calibrate TF-IDF confidence and re-tune the thresholds on validation: model v0.2 (ADR 009). After make train
+	python -m complaint_intel.calibrate
+
+calibrate-encoder:   ## same for the encoder, from Colab's saved probabilities
+	python -m complaint_intel.calibrate --kind encoder
+
+calibrate-lora:
+	python -m complaint_intel.calibrate --kind lora
 
 prompt-ollama:   ## prompting comparison, local model (resumable)
 	python -m complaint_intel.eval.run_prompting --backend ollama

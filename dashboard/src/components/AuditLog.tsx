@@ -6,6 +6,7 @@ import type { Correction, Decision } from "@/lib/types";
 import { AuditTable } from "./AuditTable";
 import { CorrectionsTable } from "./CorrectionsTable";
 import { ErrorPanel } from "./ErrorPanel";
+import { CHANNELS } from "@/lib/desk";
 
 const PAGE = 25;
 
@@ -81,6 +82,8 @@ export function AuditLog({ client = defaultApi }: { client?: Api }) {
               options={[["", "All outcomes"], ["confirmed", "Confirmed"], ["corrected", "Corrected"], ["waiting", "Waiting"], ["routed", "No review needed"]]} />
             <Filter id="product" label="Product" value={filters.product} onChange={(v) => update("product", v)} wide
               options={[["", "All products"], ...products.map((p) => [p, p] as [string, string])]} />
+            <Filter id="channel" label="Channel" value={filters.channel} onChange={(v) => update("channel", v)}
+              options={[["", "All channels"], ...CHANNELS.map((c) => [c, c] as [string, string])]} />
             <a href={client.auditCsvUrl(filters)} className="btn btn-secondary ml-auto inline-flex items-center" download>
               Download CSV
             </a>

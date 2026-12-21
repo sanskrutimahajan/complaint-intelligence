@@ -9,6 +9,10 @@ Writes ``colab_scores.json`` into the model directory, so it is in the zip you d
 ``python -m complaint_intel.eval.score_model <kind> --sample-only`` reads it: quality comes from these GPU
 predictions (identical to CPU up to float rounding), and the Mac adds its own CPU latency as a second row.
 
+With ``--calibration calib.parquet`` it also scores the two date-split validation samples from the bundle
+and writes ``colab_val_proba.npz`` (probabilities by complaint ID), for ``make calibrate-encoder`` /
+``make calibrate-lora`` on the Mac (ADR 009).
+
 Latency is per complaint, one at a time (how a live service sees it), with CUDA synchronised so GPU time
 is fully counted. The first 10 calls are warm-up and not timed.
 """
@@ -75,6 +79,7 @@ def main() -> None:
     ap.add_argument("--max-length", type=int, default=256)
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--limit", type=int, help="smoke test on the first N complaints")
+    ap.add_argument("--calibration", type=Path, help="calib.parquet from the bundle: also score it for calibration")
     args = ap.parse_args()
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -97,11 +102,23 @@ def main() -> None:
         "complaint_id": sample["complaint_id"].astype(str).tolist(),
         "y_pred": pred,
         "confidence": proba.max(axis=1).round(6).tolist(),
+        "proba": proba.round(6).tolist(),  # full matrix, so calibration can be applied on the Mac
         "latency": latency(tok, model, texts, device, args.max_length),
         "batched_seconds_total": batch_s,
         "accuracy_check": acc,
     }
     (args.model_dir / "colab_scores.json").write_text(json.dumps(scores))
+    if args.calibration:
+        calib = pd.read_parquet(args.calibration)
+        if args.limit:
+            calib = calib.groupby("half").head(args.limit)
+        parts = {}
+        for half in ("a", "b"):
+            rows = calib[calib["half"] == half]
+            parts[f"proba_{half}"] = predict(tok, model, rows["text"].tolist(), device, args.batch_size, args.max_length)
+            parts[f"ids_{half}"] = rows["complaint_id"].astype(str).to_numpy()
+        np.savez_compressed(args.model_dir / "colab_val_proba.npz", labels=np.asarray(labels), **parts)
+        print(f"calibration samples scored: {len(parts['ids_a'])} + {len(parts['ids_b'])} -> colab_val_proba.npz")
     lat = scores["latency"]
     print(f"{args.kind} on {scores['measured_on']}: {len(pred)} complaints, accuracy {acc:.3f}, "
           f"p50 {lat['p50_ms']:.1f} ms, p95 {lat['p95_ms']:.1f} ms -> {args.model_dir / 'colab_scores.json'}")

@@ -22,8 +22,10 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from complaint_intel import __version__
-from complaint_intel.config import PATHS, RISK, ROUTING
+from complaint_intel.config import PATHS, RISK, ROUTING, _min_confidence, load_routing_policy
 from complaint_intel.data.prepare import clean_text
+from complaint_intel.data.schema import CHANNELS
+from complaint_intel.models.calibration import CalibratedRouter
 from complaint_intel.models.tfidf import TfidfRouter
 from complaint_intel.risk.flags import RiskFlagger
 from complaint_intel.service.audit import AuditLog
@@ -37,15 +39,19 @@ app.add_middleware(
     allow_headers=["Content-Type"],
 )
 
-# How the desk names models in plain sentences ("Routed by the TF-IDF model (v0.1)").
+# How the desk names models in plain sentences ("Routed by the TF-IDF model (v0.2)").
 DISPLAY_NAMES = {"tfidf_logreg": "TF-IDF model"}
+
+# CFPB "Submitted via" values (data/schema.py). Optional: a caller that doesn't know sends nothing.
+Channel = Literal["Web", "Phone", "Email", "Postal mail", "Referral", "Fax"]
+assert set(Channel.__args__) == set(CHANNELS)
 
 
 class ComplaintIn(BaseModel):
     complaint_id: str = Field(..., examples=["C-1001"])
     text: str = Field(..., min_length=20, max_length=20_000)
     date_received: date | None = None
-    channel: str | None = Field(None, max_length=40, examples=["Web"])
+    channel: Channel | None = Field(None, examples=["Web"])
 
 
 class ReviewIn(BaseModel):
@@ -55,33 +61,52 @@ class ReviewIn(BaseModel):
 
 
 class Services:
+    """The model the service runs. ``artifacts/routing_policy.json`` (written by ``make calibrate``) names the
+    calibrated model and its tuned threshold, so the two always change together. Without it: v0.1."""
+
     def __init__(self):
-        model_path = PATHS.artifacts_dir / "router_tfidf.joblib"
-        if not model_path.exists():
-            raise RuntimeError("No trained model found. Run `python -m complaint_intel.train` first.")
-        self.router = TfidfRouter.load(model_path)
-        self.flagger = RiskFlagger.load(PATHS.artifacts_dir / "risk_flagger.joblib")
+        policy = load_routing_policy()
+        if policy:
+            model_path = PATHS.artifacts_dir / policy["router_path"]
+            self.router = CalibratedRouter.load(model_path)
+            self.flagger = RiskFlagger.load(PATHS.artifacts_dir / policy["risk_flagger_path"])
+            metrics_path = PATHS.artifacts_dir / f"metrics_tfidf_v{policy['model_version']}.json"
+        else:
+            model_path = PATHS.artifacts_dir / "router_tfidf.joblib"
+            if not model_path.exists():
+                raise RuntimeError("No trained model found. Run `python -m complaint_intel.train` first.")
+            self.router = TfidfRouter.load(model_path)
+            self.flagger = RiskFlagger.load(PATHS.artifacts_dir / "risk_flagger.joblib")
+            metrics_path = PATHS.artifacts_dir / "metrics_tfidf.json"
+        self.min_confidence = _min_confidence()  # env override, else the policy's, else 0.60
         self.audit = AuditLog(PATHS.audit_db)
-        self.model_info = _model_info(self.router, model_path)
+        self.model_info = _model_info(self.router, model_path, metrics_path, self.min_confidence, policy)
 
 
 def _read_json(path):
     return json.loads(path.read_text()) if path.exists() else None
 
 
-def _model_info(router, model_path) -> dict:
-    """What the service runs: name, release version, a content fingerprint, and its scores if recorded."""
-    test = _read_json(PATHS.artifacts_dir / "metrics_tfidf.json") or {}
+def _model_info(router, model_path, metrics_path, min_confidence: float, policy: dict) -> dict:
+    """What the service runs: name, model version, a content fingerprint, and its scores if recorded."""
+    test = _read_json(metrics_path) or {}
+    calibration = test.get("calibration", {})
     return {
         "name": router.name,
         "display_name": DISPLAY_NAMES.get(router.name, router.name),
-        "version": ".".join(__version__.split(".")[:2]),  # release shown to people, e.g. "0.1"
+        "version": getattr(router, "version", "0.1"),  # model version shown to people and stored on decisions
         "fingerprint": hashlib.sha256(model_path.read_bytes()).hexdigest()[:12],  # exact model file
         "trained_at": datetime.fromtimestamp(model_path.stat().st_mtime, timezone.utc).isoformat(timespec="seconds"),
         "test_macro_f1": test.get("routing", {}).get("macro_f1"),
         "test_accuracy": test.get("routing", {}).get("accuracy"),
-        "routing_rules": {"min_confidence": ROUTING.min_confidence, "target_recall": dict(RISK.target_recall),
-                          "response_days": RESPONSE_DAYS},
+        "calibration": {"method": policy.get("calibration"),
+                        "test_ece_before": calibration.get("before", {}).get("ece"),
+                        "test_ece_after": calibration.get("after", {}).get("ece")} if policy else None,
+        "routing_rules": {"min_confidence": min_confidence, "target_recall": dict(RISK.target_recall),
+                          "response_days": RESPONSE_DAYS,
+                          "threshold_rule": policy.get("threshold_rule"),
+                          "target_auto_route_accuracy": ROUTING.target_auto_route_accuracy if policy else None,
+                          "min_product_accuracy": ROUTING.min_product_accuracy if policy else None},
         "comparison": _read_json(PATHS.artifacts_dir / "comparison.json"),  # from `make compare`, if run
     }
 
@@ -120,7 +145,7 @@ def route(c: ComplaintIn, s: Services = Depends(get_services)) -> dict:
     first, second = np.argsort(proba)[::-1][:2]
     scores = {f: float(v[0]) for f, v in s.flagger.score([text]).items()}
     flags = [f for f, v in scores.items() if v >= s.flagger.thresholds[f]]
-    d = decide(s.router.classes_[first], float(proba[first]), flags, c.date_received)
+    d = decide(s.router.classes_[first], float(proba[first]), flags, c.date_received, s.min_confidence)
     runner_up, runner_up_conf = s.router.classes_[second], round(float(proba[second]), 4)
     risk_scores = {f: {"score": round(v, 4), "threshold": round(float(s.flagger.thresholds[f]), 4)}
                    for f, v in scores.items()}
@@ -169,6 +194,7 @@ def audit(
     action: Literal["auto_route", "human_review"] | None = None,
     outcome: Literal["routed", "waiting", "confirmed", "corrected"] | None = None,
     product: str | None = None,
+    channel: Channel | None = None,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     format: Literal["json", "csv"] = "json",
@@ -176,9 +202,15 @@ def audit(
 ):
     """The decision log, newest first, filtered and paged. ``format=csv`` returns every matching decision."""
     if format == "csv":
-        return PlainTextResponse(s.audit.to_csv(action, outcome, product), media_type="text/csv",
+        return PlainTextResponse(s.audit.to_csv(action, outcome, product, channel), media_type="text/csv",
                                  headers={"Content-Disposition": 'attachment; filename="audit_log.csv"'})
-    return s.audit.search(action, outcome, product, limit, offset)
+    return s.audit.search(action, outcome, product, limit, offset, channel=channel)
+
+
+@app.get("/channels")
+def channels() -> list[str]:
+    """The channels ``/route`` accepts and the audit log filters by."""
+    return list(CHANNELS)
 
 
 @app.get("/audit/corrections")
