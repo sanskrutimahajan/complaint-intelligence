@@ -84,3 +84,33 @@ def test_confusion_plot_written(tmp_path):
     _write(tmp_path, "tfidf", "metrics_tfidf_sample.json", y, base)
     compare.run(tmp_path, plots=True)
     assert (tmp_path / "confusion" / "tfidf.png").stat().st_size > 0
+
+
+def test_subset_model_gets_its_own_table_on_the_same_complaints(tmp_path):
+    """A model scored on 200 of 600 complaints is kept out of the main table and selection, and every other
+    model is re-scored on exactly those 200 complaints, with wider intervals."""
+    y, base, other = _data(n=600, acc_base=0.7, acc_other=0.9)
+    _write(tmp_path, "tfidf", "metrics_tfidf_sample.json", y, base)
+    _write(tmp_path, "prompt_ollama_few", "metrics_prompt_ollama_few.json", y, other)
+    _write(tmp_path, "prompt_gemini_zero", "metrics_prompt_gemini_zero.json", y[:200], other[:200])
+    out = compare.run(tmp_path, plots=False)
+    rows = {r["key"]: r for r in out["report"]["rows"]}
+    assert rows["prompt_gemini_zero"]["status"] == "subset" and not rows["prompt_gemini_zero"]["eligible"]
+    assert out["report"]["decision"]["model"] != "prompt_gemini_zero"
+
+    main_table, _, subset_part = out["markdown"].partition("200-complaint subset")
+    assert "Gemini 3.5 Flash-Lite, zero-shot" not in main_table  # never mixed into the main table
+    assert "Gemini 3.5 Flash-Lite, zero-shot (200-complaint subset)" in subset_part
+
+    (sub,) = out["report"]["subsets"]
+    assert sub["n"] == 200
+    by_key = {e["key"]: e for e in sub["rows"]}
+    assert set(by_key) == {"prompt_gemini_zero", "tfidf", "prompt_ollama_few"}
+    assert by_key["prompt_gemini_zero"]["vs_subset_model"] is None
+    assert by_key["tfidf"]["vs_subset_model"]["n"] == 200  # paired on the same complaints
+    # Same complaints, same predictions: identical F1 for the model whose 200 answers equal its first 200.
+    assert by_key["prompt_ollama_few"]["macro_f1"] == pytest.approx(by_key["prompt_gemini_zero"]["macro_f1"])
+    # Fewer complaints, wider interval than the same model on the full sample.
+    full_ci = rows["tfidf"]["f1_ci"]
+    sub_ci = by_key["tfidf"]["f1_ci"]
+    assert sub_ci[1] - sub_ci[0] > full_ci[1] - full_ci[0]

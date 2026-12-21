@@ -143,13 +143,46 @@ class Completion:
 
 
 class RateLimited(Exception):
-    """HTTP 429. ``retry_after`` is the server's suggested wait in seconds, if it gave one.
-    ``daily`` means the per-day quota is used up: waiting minutes won't help, so the run stops at once."""
+    """A retryable failure: HTTP 429, a temporary 5xx or a dropped connection. ``retry_after`` is the server's suggested wait in seconds, if it gave one.
+    ``daily`` means the per-day quota is used up: waiting minutes won't help, so the run stops at once.
+    ``kind`` says why, for the per-run request count: "rate" (429), "server" (temporary 5xx) or "network"
+    (dropped connection or timeout). All three are retried with backoff, and each retry is another request."""
 
-    def __init__(self, retry_after: float | None = None, message: str = "", daily: bool = False):
+    def __init__(self, retry_after: float | None = None, message: str = "", daily: bool = False, kind: str = "rate"):
         super().__init__(message or "rate limited")
         self.retry_after = retry_after
         self.daily = daily
+        self.kind = kind
+
+
+@dataclass
+class RequestCount:
+    """Every request a run sends, including retries, so a day's quota use can be checked against answers saved.
+
+    Free-tier quotas count requests, not answers. An answer can cost several requests: a retry after an invalid
+    answer, and backoff retries after a 429, a 5xx or a dropped connection. Whether Google counts a rejected
+    request (429) against the daily quota is not documented, so rejected requests are counted separately.
+    """
+
+    sent: int = 0              # every request sent, whatever happened to it
+    answered: int = 0          # the model replied (valid or not)
+    invalid_answers: int = 0   # replied, but not one of the products: retried once
+    rate_limited: int = 0      # 429, per-minute limit: backed off and retried
+    daily_quota: int = 0       # 429, per-day quota: the run stops
+    server_errors: int = 0     # temporary 5xx: backed off and retried
+    network_errors: int = 0    # dropped connection or timeout: backed off and retried
+    other_errors: int = 0      # anything else (the run stops)
+    answers_saved: int = 0     # new records written to the cache
+
+    def as_dict(self) -> dict:
+        return dict(self.__dict__)
+
+    def summary(self) -> str:
+        extra = self.sent - self.answers_saved
+        return (f"Requests sent: {self.sent} for {self.answers_saved} answers saved ({extra} extra). "
+                f"Invalid-answer retries {self.invalid_answers}, 429 per-minute {self.rate_limited}, "
+                f"429 daily {self.daily_quota}, 5xx {self.server_errors}, network {self.network_errors}, "
+                f"other errors {self.other_errors}.")
 
 
 class QuotaExhausted(Exception):
@@ -183,6 +216,7 @@ class PromptRouter:
     max_rate_retries: int = 6
     base_backoff_s: float = 5.0
     sleep: callable = time.sleep  # injectable for tests
+    requests: RequestCount = field(default_factory=RequestCount)  # share one across routers to count a whole run
     classes_: list[str] = field(default_factory=list)
 
     @property
@@ -236,14 +270,27 @@ class PromptRouter:
             if callable(pace):
                 pace()
             start = time.perf_counter()
+            self.requests.sent += 1
             try:
                 result = self.backend.complete(system, user, schema)
+                self.requests.answered += 1
                 return result, (time.perf_counter() - start) * 1000
             except RateLimited as e:
+                if e.daily:
+                    self.requests.daily_quota += 1
+                elif e.kind == "server":
+                    self.requests.server_errors += 1
+                elif e.kind == "network":
+                    self.requests.network_errors += 1
+                else:
+                    self.requests.rate_limited += 1
                 if e.daily or attempt == self.max_rate_retries:
                     raise QuotaExhausted(str(e)) from e
                 wait = e.retry_after if e.retry_after is not None else self.base_backoff_s * 2 ** attempt
                 self.sleep(wait)
+            except Exception:
+                self.requests.other_errors += 1
+                raise
         raise QuotaExhausted("unreachable")  # pragma: no cover
 
     def route_one(self, complaint_id: str, text: str) -> dict:
@@ -264,6 +311,7 @@ class PromptRouter:
                 return {"complaint_id": complaint_id, "product": product, "confidence": conf, "status": "ok",
                         "attempts": attempt, "latency_ms": latency, "timing": TIMING, "input_tokens": tokens_in,
                         "output_tokens": tokens_out}
+            self.requests.invalid_answers += 1
         return {"complaint_id": complaint_id, "product": UNPARSEABLE, "confidence": 0.0, "status": "unparseable",
                 "attempts": 2, "latency_ms": latency, "timing": TIMING, "input_tokens": tokens_in, "output_tokens": tokens_out,
                 "last_raw": (result.text or "")[:300]}
@@ -279,6 +327,7 @@ class PromptRouter:
             if cid not in cache:
                 cache[cid] = self.route_one(cid, text)
                 self._append_cache(cache[cid])
+                self.requests.answers_saved += 1
             out.append(cache[cid])
             if progress and (i + 1) % 50 == 0:
                 print(f"\r  {self.name}: {i + 1}/{len(ids)}", end="", flush=True)

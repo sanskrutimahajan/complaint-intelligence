@@ -1,4 +1,4 @@
-.PHONY: install sample data validate-data data-sample train calibrate calibrate-encoder calibrate-lora prompt-ollama prompt-gemini prompt-gemini-zero compare test serve dashboard dashboard-install dashboard-test dashboard-e2e seed demo-reset spacy-models redaction-report rotate-key retention docker
+.PHONY: install sample data validate-data data-sample train calibrate calibrate-encoder calibrate-lora prompt-ollama prompt-gemini prompt-gemini-zero gemini-usage compare test serve dashboard dashboard-install dashboard-test dashboard-e2e seed demo-reset spacy-models redaction-report rotate-key retention docker
 
 SPACY_MODELS_URL = https://github.com/explosion/spacy-models/releases/download
 SPACY_VERSION = 3.8.0
@@ -52,8 +52,11 @@ prompt-ollama:   ## prompting comparison, local model (resumable)
 prompt-gemini:   ## Gemini free tier, few-shot first (the stronger setup); resumable, needs GEMINI_API_KEY
 	python -m complaint_intel.eval.run_prompting --backend gemini --mode few
 
-prompt-gemini-zero:   ## Gemini zero-shot, after few-shot has finished (optional: may be dropped and noted)
-	python -m complaint_intel.eval.run_prompting --backend gemini --mode zero
+prompt-gemini-zero:   ## Gemini zero-shot: scores the 200 answers already saved, sends no requests (subset row)
+	python -m complaint_intel.eval.run_prompting --backend gemini --mode zero --score-cached
+
+gemini-usage:   ## requests sent vs answers saved, per quota day, from artifacts/logs/gemini_runs.jsonl
+	python -m complaint_intel.eval.run_prompting --backend gemini --usage
 
 compare:   ## one results table + confusion matrices; picks the production router (ADR 007)
 	python -m complaint_intel.eval.compare

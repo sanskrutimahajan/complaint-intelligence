@@ -36,11 +36,14 @@ All prompting backends share one core, `models/prompting.py`. A backend only tur
 - **Rate limits:** Google no longer publishes free-tier limits in its docs; they appear only on each project's AI Studio rate-limit page. So none are hard-coded. Optional pacing comes from `GEMINI_RPM`.
 - **429 errors:** these back off exponentially, honouring the server's `retryDelay`.
 - **Resuming:** every answer is cached to disk by complaint ID. If the daily quota runs out, the run exits with code 3 and resumes on the next run.
+- **Request accounting (added 2026-12-21):** the first day gave 275 few-shot answers, not the 500 the README had assumed. The cause was in our own run, not a lower limit: 200 zero-shot answers, a key test and a few lost requests came out of the same day's quota, so the day gave about 475 answers. Each answer can also cost several requests (invalid-answer retry, 429, 5xx and dropped-connection backoff), and only answers were being logged. Every run now counts each request by outcome and appends the counts, with the Pacific quota day, to `artifacts/logs/gemini_runs.jsonl`; `make gemini-usage` sums them per day. Rejected requests (429) are counted separately, because Google doesn't say whether they count against the quota. The alternative, trusting a published figure, isn't available: Google calls its limits "not guaranteed".
 
 **Cost.**
 - **Billed cost:** $0 for every row.
 - **Gemini estimate:** a separate column multiplies the logged tokens by Google's published paid-tier prices: $0.30 per 1M input tokens and $2.50 per 1M output tokens, with thinking tokens counted as output. It is labelled as an estimate.
 - **Ollama:** shown as n/a, because a per-token price doesn't apply to local hardware.
+
+**Partial runs (added 2026-12-21).** The free-tier quota goes to few-shot first, the stronger setup, until it reaches all 2,000 complaints. Zero-shot was stopped at 200. It is kept, not dropped, but it is never mixed into the main 2,000-complaint table: a macro-F1 on 200 complaints has a much wider interval, and could be on easier or harder complaints. `compare.py` reports any model scored on part of the sample in its own "N-complaint subset" table. That table re-scores every finished model on exactly those complaints, each with its own interval, and adds a paired difference against the subset model. Subset models are not eligible as the production router. Fallback: if daily runs become a burden, few-shot stops at 1,000 and gets the same subset treatment. Rejected alternatives: dropping zero-shot hides a real result; putting it in the main table with an asterisk invites readers to compare 200-complaint and 2,000-complaint numbers.
 
 ## Alternatives considered
 

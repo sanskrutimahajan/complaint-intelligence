@@ -76,14 +76,26 @@ Every approach is scored on the same fixed random sample of 2,000 test complaint
 | Approach | Macro-F1 | Accuracy | Unparseable | p50 / p95 latency | Measured on | Cost / 1,000 | Est. paid cost / 1,000 |
 |---|---|---|---|---|---|---|---|
 | TF-IDF + logistic regression | 0.662 (95% CI 0.619–0.699) | 81.0% | 0% | 0.4 / 0.7 ms | Mac CPU (Apple silicon) | $0 | $0 |
-| Ollama qwen2.5 7B, zero-shot (local) | _running_ | | | | Mac, local Ollama | $0 | n/a (local) |
-| Ollama qwen2.5 7B, few-shot (local) | _running_ | | | | Mac, local Ollama | $0 | n/a (local) |
-| Gemini 3.5 Flash-Lite, few-shot (free tier) | _running_ | | | | Google API | $0 | _estimate_ |
-| Gemini 3.5 Flash-Lite, zero-shot (free tier) | _after few-shot_ | | | | Google API | $0 | _estimate_ |
+| Ollama qwen2.5 7B, zero-shot (local) | 0.560 (95% CI 0.527–0.592) | 77.0% | 0% | 5,141 / 15,221 ms | Mac, local Ollama | $0 | n/a (local) |
+| Ollama qwen2.5 7B, few-shot (local) | 0.592 (95% CI 0.550–0.627) | 78.4% | 0% | 5,064 / 13,706 ms | Mac, local Ollama | $0 | n/a (local) |
+| Gemini 3.5 Flash-Lite, few-shot (free tier) | _running: 275 of 2,000_ | | | | Google API | $0 | _estimate_ |
 | Fine-tuned DistilBERT encoder (GPU) | _pending (Colab)_ | | 0% | | Colab T4 GPU | $0 | $0 |
 | Fine-tuned DistilBERT encoder (CPU) | same as GPU | | 0% | | Mac CPU | $0 | $0 |
 | Qwen2.5 1.5B + LoRA (GPU) | _pending (Colab)_ | | 0% | | Colab T4 GPU | $0 | $0 |
 | Qwen2.5 1.5B + LoRA (CPU) | same as GPU | | 0% | | Mac CPU | $0 | $0 |
+
+Gemini zero-shot is not in this table. It was stopped at 200 complaints so the free-tier quota goes to few-shot, the stronger setup, and a macro-F1 on 200 complaints is not comparable with one on 2,000. It is reported on its own below.
+
+**200-complaint subset: Gemini zero-shot.** Every model is re-scored on exactly the 200 complaints Gemini zero-shot answered. The intervals are much wider than on the full sample: that is the honest cost of 200 complaints. The last column is a paired bootstrap difference on the same complaints.
+
+| Model (on these 200 complaints) | Macro-F1 (95% CI) | Accuracy | Difference vs Gemini zero-shot (95% CI) |
+|---|---|---|---|
+| Gemini 3.5 Flash-Lite, zero-shot (200-complaint subset) | 0.699 (0.579–0.775) | 84.0% | reference |
+| TF-IDF + logistic regression | 0.685 (0.590–0.737) | 83.0% | -0.014 (-0.093 to +0.094), not significant |
+| Ollama qwen2.5 7B, zero-shot | 0.578 (0.471–0.634) | 77.5% | -0.121 (-0.216 to -0.014) |
+| Ollama qwen2.5 7B, few-shot | 0.591 (0.491–0.651) | 79.0% | -0.108 (-0.188 to -0.017) |
+
+On these 200 complaints Gemini zero-shot is clearly ahead of the local Qwen model, but not distinguishable from TF-IDF. It is not eligible as the production router: it was not scored on the full sample. Its latency is not reported, because its answers were cached before the timing fix described under Limitations. `make compare` writes this table after the main one.
 
 "Est. paid cost" multiplies the logged token counts by Google's published paid-tier prices. It is an estimate; nothing was billed.
 
@@ -162,7 +174,8 @@ make train          # train and evaluate, log to MLflow (v0.1)
 make calibrate      # calibrate confidence, tune the threshold on validation (v0.2, used by the service)
 make prompt-ollama  # prompting comparison with a local model (needs Ollama)
 make prompt-gemini       # Gemini free tier, few-shot (needs GEMINI_API_KEY, see .env.example); run daily
-make prompt-gemini-zero  # Gemini zero-shot, once few-shot has finished
+make prompt-gemini-zero  # Gemini zero-shot: scores the 200 saved answers, sends no requests
+make gemini-usage        # requests sent vs answers saved, per quota day
 make compare             # results table, confusion matrices, production-model choice
 make serve          # API at http://localhost:8000/docs
 make seed           # demo data through the API
@@ -203,7 +216,9 @@ What a bank's security and compliance review would ask for first, and where it s
 
 ## Limitations
 
-- Gemini runs on the free tier (500 requests a day), so the 2,000-complaint sample takes about 4 days per mode. Few-shot runs first as the stronger setup; zero-shot follows and may be reported on fewer complaints. Answers are cached and resumed. Only one hosted model was tested.
+- Gemini runs on the free tier. Google does not publish a fixed free-tier daily limit: limits are per Google Cloud project (not per key), "not guaranteed", and shown per project at [aistudio.google.com/rate-limit](https://aistudio.google.com/rate-limit). Daily quotas reset at midnight Pacific time (1:30 pm IST). The first day gave about 475 answers: 200 zero-shot and 275 few-shot, all after the same reset, plus a key test, retries and one request lost to a dropped connection. Planning uses that figure, roughly 475 answers a day, so few-shot needs about 4 more daily runs to reach 2,000. Every run now logs its requests next to its answers (`make gemini-usage`), so the real allowance is measured rather than assumed. If daily runs become a burden, few-shot stops at 1,000 complaints and is compared on those 1,000, with wider intervals.
+- Every answer can cost more than one request: a retry after an invalid answer, and backoff retries after a 429, a 5xx or a dropped connection. Whether Google counts a rejected (429) request against the daily quota is not documented, so the run log counts those separately.
+- Gemini zero-shot is reported on 200 complaints only, in its own table (see Model comparison). Only one hosted model was tested.
 - About 300 Gemini answers cached before a timing fix included the free-tier pacing wait in their latency. Their answers count toward quality, but they are left out of the latency figures.
 - The Gemini paid-tier cost is an estimate from token counts and published prices, not a billed amount.
 - Free-tier Gemini requests may be used by Google to improve its products. That is acceptable here only because CFPB narratives are public. Never send non-public complaint data through the free tier; use the local Ollama path or a paid, no-training agreement.

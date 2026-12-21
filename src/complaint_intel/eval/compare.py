@@ -5,6 +5,12 @@
 Every row is scored on the same 2,000-complaint test sample (``prompting.SAMPLE_PATH``), so the
 numbers are like-for-like. Rows whose run has not finished yet are shown as "pending", not dropped.
 
+A model scored on only part of the sample (e.g. Gemini zero-shot, stopped at 200 complaints by the free-tier
+quota) is never mixed into the main table: its macro-F1 on fewer, easier-or-harder complaints is not comparable.
+It gets its own "N-complaint subset" table instead, where every other finished model is re-scored on exactly
+those N complaints, each with its own (wider) 95% interval, plus a paired difference against the subset model.
+Subset models are not eligible for selection.
+
 Selection rule (ADR 007):
   1. Eligible = finished, p95 latency within budget, cost per 1K complaints within budget,
      unparseable answers within budget. Cost uses paid-tier prices, because the free tier is not
@@ -47,7 +53,7 @@ BASELINE = "tfidf"
 class Row:
     key: str
     name: str
-    status: str  # "done" | "pending"
+    status: str  # "done" | "pending" | "subset" (scored on part of the sample: own table, not selectable)
     measured_on: str = ""  # hardware the latency was timed on
     macro_f1: float | None = None
     accuracy: float | None = None
@@ -153,6 +159,45 @@ def choose(rows: list[Row], preds: dict, labels: list[str]) -> dict:
             f"({d['ci'][0]:+.3f} to {d['ci'][1]:+.3f}) includes 0; keep the simpler model", "vs_baseline": d}
 
 
+def subset_comparison(sub: Row, rows: list[Row], preds: dict, labels: list[str]) -> dict:
+    """Re-score every finished model on exactly the complaints the subset model answered.
+
+    Each model gets its own bootstrap interval on those complaints (wider than on the full sample, which is
+    the honest cost of fewer complaints), and a paired difference against the subset model.
+    """
+    ids = set(preds[sub.key]["complaint_id"])
+    n, seed = SELECTION.bootstrap_samples, SELECTION.bootstrap_seed
+    out = []
+    for r in [sub] + [r for r in rows if r.status == "done" and r.key in preds]:
+        p = preds[r.key][preds[r.key]["complaint_id"].isin(ids)]
+        if len(p) < len(ids):
+            continue  # does not cover every subset complaint: not a like-for-like row
+        f1 = float(f1_score(p["y_true"], p["y_pred"], labels=labels, average="macro", zero_division=0))
+        entry = {"key": r.key, "name": r.name, "macro_f1": f1, "accuracy": float((p["y_true"] == p["y_pred"]).mean()),
+                 "f1_ci": list(bootstrap_f1(p["y_true"], p["y_pred"], labels, n, seed)), "vs_subset_model": None}
+        if r.key != sub.key:
+            entry["vs_subset_model"] = paired_diff(p, preds[sub.key], labels, n, seed)
+        out.append(entry)
+    return {"model": sub.key, "name": sub.name, "n": len(ids), "rows": out}
+
+
+def subset_markdown(sub: dict) -> str:
+    name = sub["name"]
+    out = [f"**{sub['n']:,}-complaint subset: {name}.** Scored on only {sub['n']:,} complaints, so it is kept out of "
+           f"the main table and is not eligible for selection. Every model below is scored on the same {sub['n']:,} "
+           "complaints; the 95% intervals are wider than on the full sample.", "",
+           f"| Model (on these {sub['n']:,} complaints) | Macro-F1 (95% CI) | Accuracy | Difference vs {name} (95% CI) |",
+           "|---|---|---|---|"]
+    for e in sub["rows"]:
+        d = e["vs_subset_model"]
+        diff = "reference" if d is None else (f"{d['diff']:+.3f} ({d['ci'][0]:+.3f} to {d['ci'][1]:+.3f})"
+                                             f"{'' if d['significant'] else ', not significant'}")
+        label = f"{e['name']} ({sub['n']:,}-complaint subset)" if e["key"] == sub["model"] else e["name"]
+        out.append(f"| {label} | {e['macro_f1']:.3f} ({e['f1_ci'][0]:.3f}–{e['f1_ci'][1]:.3f}) | "
+                   f"{e['accuracy']:.1%} | {diff} |")
+    return "\n".join(out)
+
+
 def _fmt(v, f):
     return "pending" if v is None else format(v, f)
 
@@ -161,6 +206,8 @@ def to_markdown(rows: list[Row], decision: dict) -> str:
     out = ["| Model | Macro-F1 (95% CI) | Accuracy | p95 latency | Measured on | Cost / 1K (paid tier) | Unparseable | Within budget |",
            "|---|---|---|---|---|---|---|---|"]
     for r in rows:
+        if r.status == "subset":
+            continue  # reported in its own subset table, never mixed into this one
         if r.status != "done":
             out.append(f"| {r.name} | pending | | | | | | |")
             continue
@@ -204,9 +251,13 @@ def plot_confusion(m: dict, title: str, path: Path) -> None:
 def run(artifacts: Path = PATHS.artifacts_dir, plots: bool = True) -> dict:
     rows, metrics = load_rows(artifacts)
     labels = next((m["routing"]["labels"] for m in metrics.values()), [])
+    full_n = max((r.n or 0 for r in rows if r.status == "done"), default=0)
+    for r in rows:
+        if r.status == "done" and r.n is not None and r.n < full_n:
+            r.status, r.why_not = "subset", f"scored on {r.n:,} of {full_n:,} complaints"
     preds = {}
     for r in rows:
-        if r.status != "done":
+        if r.status not in ("done", "subset"):
             continue
         p = load_predictions(artifacts, r.key)
         if p is not None:
@@ -216,11 +267,14 @@ def run(artifacts: Path = PATHS.artifacts_dir, plots: bool = True) -> dict:
             plot_confusion(metrics[r.key], r.name, artifacts / "confusion" / f"{r.key}.png")
     apply_budget(rows)
     decision = choose(rows, preds, labels)
+    subsets = [subset_comparison(r, rows, preds, labels) for r in rows if r.status == "subset" and r.key in preds]
     report = {"budget": {"max_p95_ms": SELECTION.max_p95_ms, "max_cost_per_1k_usd": SELECTION.max_cost_per_1k_usd,
                          "max_unparseable_rate": SELECTION.max_unparseable_rate},
-              "rows": [r.__dict__ for r in rows], "decision": decision}
+              "rows": [r.__dict__ for r in rows], "decision": decision, "subsets": subsets}
     (artifacts / "comparison.json").write_text(json.dumps(report, indent=2))
     md = to_markdown(rows, decision)
+    for sub in subsets:
+        md += "\n\n" + subset_markdown(sub)
     (artifacts / "comparison.md").write_text(md + "\n")
     return {"report": report, "markdown": md}
 

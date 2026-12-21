@@ -336,3 +336,99 @@ def test_gemini_dropped_connection_is_retried(monkeypatch, exc):
     with pytest.raises(RateLimited) as e:
         g.GeminiBackend(api_key="k").complete("s", "u", output_schema(LABELS))
     assert not e.value.daily  # temporary: the router backs off and retries
+
+
+# -- request accounting (a day's quota counts requests, not answers) -------------------
+
+
+def test_every_retry_is_counted_as_a_request(tmp_path):
+    """One answer that needed a 429 retry, a 5xx retry, a dropped connection and an invalid-answer retry."""
+    replies = [RateLimited(None), RateLimited(None, kind="server"), RateLimited(None, kind="network"),
+               '{"product": "Not a product", "confidence": 0.5}', ok("Mortgage"), ok("Credit card")]
+    r, _ = router(replies, tmp_path)
+    r.predict_records(["1", "2"], ["a", "b"])
+    c = r.requests
+    assert (c.sent, c.answered, c.answers_saved) == (6, 3, 2)
+    assert (c.rate_limited, c.server_errors, c.network_errors, c.invalid_answers) == (1, 1, 1, 1)
+    assert c.sent == r.backend.calls.__len__()  # the count matches what the backend actually received
+    assert "Requests sent: 6 for 2 answers saved (4 extra)" in c.summary()
+
+
+def test_cached_answers_send_no_requests(tmp_path):
+    r, _ = router([ok("Mortgage")], tmp_path)
+    r.predict_records(["1"], ["a"])
+    again, _ = router([], tmp_path)
+    again.predict_records(["1"], ["a"])
+    assert again.requests.sent == 0 and again.requests.answers_saved == 0
+
+
+def test_daily_quota_and_other_errors_are_counted(tmp_path):
+    r, _ = router([ok("Mortgage"), RateLimited(30.0, daily=True)], tmp_path)
+    with pytest.raises(QuotaExhausted):
+        r.predict_records(["1", "2"], ["a", "b"])
+    assert (r.requests.sent, r.requests.daily_quota, r.requests.answers_saved) == (2, 1, 1)
+
+    r2, _ = router([RuntimeError("Gemini HTTP 400")], tmp_path / "other")
+    with pytest.raises(RuntimeError):
+        r2.predict_records(["1"], ["a"])
+    assert (r2.requests.sent, r2.requests.other_errors) == (1, 1)
+
+
+def test_one_count_is_shared_across_modes(tmp_path):
+    from complaint_intel.models.prompting import RequestCount
+
+    shared = RequestCount()
+    zero, _ = router([ok("Mortgage")], tmp_path, requests=shared)
+    few, _ = router([ok("Mortgage")], tmp_path, few_shot=True, requests=shared)
+    zero.predict_records(["1"], ["a"])
+    few.predict_records(["1"], ["a"])
+    assert shared.sent == 2 and shared.answers_saved == 2
+
+
+def test_run_log_records_requests_next_to_answers_and_the_pacific_quota_day(tmp_path):
+    from datetime import datetime, timezone
+
+    from complaint_intel.eval.run_prompting import log_run
+    from complaint_intel.models.prompting import RequestCount
+
+    count = RequestCount(sent=290, answered=280, rate_limited=6, daily_quota=1, answers_saved=275)
+    # 08:30 UTC on 21 Dec is 00:30 Pacific: already the new quota day (14:00 IST)
+    rec = log_run("gemini", "gemini-3.5-flash-lite", ["few"], count, "daily_quota", {"few": 275},
+                  now=datetime(2026, 12, 21, 8, 30, tzinfo=timezone.utc), log_dir=tmp_path)
+    assert rec["quota_day"] == "2026-12-21"
+    log_run("gemini", "gemini-3.5-flash-lite", ["few"], RequestCount(), "complete", {"few": 275},
+            now=datetime(2026, 12, 21, 7, 59, tzinfo=timezone.utc), log_dir=tmp_path)  # 23:59 Pacific, day before
+    lines = [json.loads(x) for x in (tmp_path / "gemini_runs.jsonl").read_text().splitlines()]
+    assert [x["quota_day"] for x in lines] == ["2026-12-21", "2026-12-20"]
+    assert lines[0]["requests"]["sent"] == 290 and lines[0]["requests"]["answers_saved"] == 275
+    assert lines[0]["outcome"] == "daily_quota"
+
+
+def test_gemini_errors_are_classified(monkeypatch):
+    import http.client
+
+    from complaint_intel.models import prompting_gemini as g
+
+    backend = g.GeminiBackend(api_key="test-key")
+    for exc, kind in [(urllib.error.HTTPError("u", 503, "busy", {}, io.BytesIO(b"")), "server"),
+                      (http.client.RemoteDisconnected("gone"), "network")]:
+        def boom(*a, exc=exc, **k):
+            raise exc
+        monkeypatch.setattr(g.urllib.request, "urlopen", boom)
+        with pytest.raises(RateLimited) as e:
+            backend.complete("s", "u", {})
+        assert e.value.kind == kind
+
+
+def test_usage_sums_requests_per_quota_day(tmp_path):
+    from datetime import datetime, timezone
+
+    from complaint_intel.eval.run_prompting import log_run, usage_by_day
+    from complaint_intel.models.prompting import RequestCount
+
+    day = datetime(2026, 12, 22, 9, 0, tzinfo=timezone.utc)
+    log_run("gemini", "m", ["few"], RequestCount(sent=120, answers_saved=118), "interrupted", {}, now=day, log_dir=tmp_path)
+    log_run("gemini", "m", ["few"], RequestCount(sent=385, answers_saved=380, daily_quota=1), "daily_quota", {},
+            now=day, log_dir=tmp_path)
+    assert usage_by_day("gemini", tmp_path) == {
+        "2026-12-22": {"runs": 2, "sent": 505, "answers_saved": 498, "daily_quota_hit": True}}

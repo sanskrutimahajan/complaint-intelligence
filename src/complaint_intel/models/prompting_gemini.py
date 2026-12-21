@@ -96,12 +96,12 @@ class GeminiBackend:
             if e.code == 429:
                 raise _parse_429(e) from e
             if e.code in (500, 502, 503, 504):  # temporary server trouble, e.g. "model overloaded": back off, retry
-                raise RateLimited(None, f"gemini HTTP {e.code} (temporary)") from e
+                raise RateLimited(None, f"gemini HTTP {e.code} (temporary)", kind="server") from e
             raise RuntimeError(f"Gemini HTTP {e.code}: {e.read().decode()[:500]}") from e
         # Dropped connection or timeout: back off, retry. RemoteDisconnected (an http.client.HTTPException) and
         # ConnectionResetError are not URLErrors, so they are listed explicitly.
         except (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError) as e:
-            raise RateLimited(None, f"gemini network error: {e}") from e
+            raise RateLimited(None, f"gemini network error: {e}", kind="network") from e
         parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
         usage = data.get("usageMetadata", {})
         return Completion(
