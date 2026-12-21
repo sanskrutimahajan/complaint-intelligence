@@ -41,6 +41,9 @@ export interface Decision {
   final_product: string | null;
   reviewed_at: string | null;
   review_note: string | null;
+  /** Set when the text was deleted under the retention policy (ADR 011); the decision and reviews stay. */
+  text_deleted_at?: string | null;
+  text_deleted_reason?: string | null;
   corrected: boolean | null;
   reviews?: Review[];
 }
@@ -145,7 +148,7 @@ export interface AuthOptions {
   demo_roles: Role[];
 }
 
-export type AccessEvent = "login" | "login_failed" | "lockout" | "logout" | "request" | "view_text";
+export type AccessEvent = "login" | "login_failed" | "lockout" | "logout" | "request" | "view_text" | "retention";
 
 /** One row of the access log (`GET /access-log`, auditors only). */
 export interface AccessEntry {

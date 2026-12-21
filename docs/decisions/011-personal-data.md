@@ -1,6 +1,6 @@
 # ADR 011: Personal data in complaint text
 
-**Status:** accepted, 2026-12-21. Part 1: redaction. Part 2: encryption at rest and the access log page. Retention is added in a later part.
+**Status:** accepted, 2026-12-21. Part 1: redaction. Part 2: encryption at rest and the access log page. Part 3: retention.
 
 ## Context
 
@@ -98,10 +98,38 @@ Tests cover:
 - clear text is refused until encrypted, and leaves no trace in the file;
 - the access log records both views of and refusals for a single complaint.
 
+## Part 3: retention
+
+Personal data shouldn't be kept longer than needed. The decision record should be kept, because examiners ask about old decisions.
+
+| Choice | Decision | Why | Alternative rejected |
+|---|---|---|---|
+| What is deleted | The complaint text and any reviewer notes on it. | Those are the free text, where personal data lives. | Deleting whole records: the audit trail would have holes. |
+| What stays | Every decision (product, confidence, flags, reasons, action, due date, status) and every review (who, when, which product). The complaint ID stays as the link to the bank's own case record. | The audit question "why was this routed there, and who confirmed it" can still be answered after the text is gone. | |
+| How long | `RETENTION_DAYS`, default 365, counted from when the service stored the complaint. | A bank sets the number from its own retention schedule; 365 is a placeholder, not advice. | Counting from the review date: closer to "case closed", but auto-routed complaints have no review. |
+| Complaints still waiting | Skipped and counted ("Skipped 3 still waiting for review"). | Someone still has to read it to decide. A complaint waiting a year is a problem the count should surface, not hide by deleting its text. | Deleting regardless: a reviewer would open an empty case. |
+| How deleted | The text is set to NULL with `text_deleted_at` and `text_deleted_reason` ("Text deleted under retention policy (365 days)."). Because `secure_delete` is on (part 2), the old ciphertext is overwritten with zeros, not left in a free page; a test checks the file's bytes. | The deletion is real, and the record says when and why. | Deleting only the encryption key for old data (crypto-shredding): elegant, but needs a key per period, more than a demo should carry. |
+| On record | Each deletion is written to the access log (event `retention`, role `system`), and the audit log, CSV and case file show "Text deleted under retention policy on Dec 22, 2027." | An auditor can see what went, when and under which rule. | |
+| Sending it again | If the intake service re-sends a complaint whose text was deleted, the existing decision is returned and the text is not stored again. | Retention can't be undone by a retry. | |
+| Running it | `make retention` (`DRY=1` to preview). Not scheduled here. | When and how often it runs is part of a bank's retention schedule, and scheduling is a deployment decision. | A cron entry in the repo. |
+| Old databases | Databases made before retention declared the text column `NOT NULL`. On start-up the table is rebuilt once to allow deleted text, keeping every row and column. | SQLite can't drop a constraint in place. | |
+
+Tests cover:
+- old text deleted, with decisions and reviews unchanged field by field;
+- complaints still waiting are skipped, and recent ones are kept;
+- a dry run changes nothing, and a second run finds nothing;
+- each deletion appears in the access log;
+- the old ciphertext is gone from the file;
+- a shorter policy reaches further back;
+- re-sending a complaint doesn't bring its text back;
+- old databases are migrated;
+- the API, CSV and dashboard show the deletion.
+
 ## What a bank still owns
 
 - Recall checked on its own complaints, with its own staff labelling a sample. Synthetic sets only show the recognizers work on the forms we wrote.
 - Recognizers for its own identifiers (member numbers, loan IDs in its format), added the same way.
 - Whether reviewers may see any of the original text. Here they never can, because it isn't kept.
 - **Key management:** keys held in its key-management service or HSM and fetched at start-up instead of an environment variable, its own rotation schedule, and envelope encryption if it wants a key per tenant or per year.
+- **Its retention schedule:** the number of days, when the clock starts (receipt, closure, last contact), legal holds that must stop deletion for specific complaints, and how long the access log itself is kept.
 - Shipping the access log to its own log system and alerting on patterns (one user opening hundreds of complaints).

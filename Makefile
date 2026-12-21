@@ -1,4 +1,4 @@
-.PHONY: install sample data validate-data data-sample train calibrate calibrate-encoder calibrate-lora prompt-ollama prompt-gemini prompt-gemini-zero compare test serve dashboard dashboard-install dashboard-test dashboard-e2e seed demo-reset spacy-models redaction-report rotate-key docker
+.PHONY: install sample data validate-data data-sample train calibrate calibrate-encoder calibrate-lora prompt-ollama prompt-gemini prompt-gemini-zero compare test serve dashboard dashboard-install dashboard-test dashboard-e2e seed demo-reset spacy-models redaction-report rotate-key retention docker
 
 SPACY_MODELS_URL = https://github.com/explosion/spacy-models/releases/download
 SPACY_VERSION = 3.8.0
@@ -13,6 +13,9 @@ spacy-models:   ## spaCy English models for redaction: small (tests, CI) and lar
 
 rotate-key:   ## re-encrypt stored text with the newest key in TEXT_ENCRYPTION_KEYS (also encrypts any clear text)
 	python scripts/rotate_text_key.py
+
+retention:   ## delete complaint text older than RETENTION_DAYS (default 365); decisions and reviews stay. DRY=1 to preview. Not scheduled.
+	python -m complaint_intel.retention $(if $(DRY),--dry-run,)
 
 redaction-report:   ## recall per type and precision on the synthetic PII complaints, both spaCy models; fails below 100% card/SSN recall
 	python -m complaint_intel.privacy.evaluate

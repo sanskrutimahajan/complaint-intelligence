@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS access_log (
     at TEXT NOT NULL,
     username TEXT,
     role TEXT,
-    event TEXT NOT NULL,          -- login, login_failed, lockout, logout, request
+    event TEXT NOT NULL,          -- login, login_failed, lockout, logout, request, view_text, retention
     endpoint TEXT,
     complaint_id TEXT,
     allowed INTEGER NOT NULL,

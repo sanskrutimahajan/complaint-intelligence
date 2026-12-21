@@ -15,9 +15,10 @@ const EVENT_LABEL: Record<AccessEntry["event"], string> = {
   login_failed: "Sign-in failed",
   lockout: "Account locked",
   logout: "Signed out",
+  retention: "Text deleted (retention)",
 };
 
-const ROLE_LABEL: Record<string, string> = { analyst: "Analyst", supervisor: "Supervisor", auditor: "Auditor", intake: "Intake service" };
+const ROLE_LABEL: Record<string, string> = { analyst: "Analyst", supervisor: "Supervisor", auditor: "Auditor", intake: "Intake service", system: "Retention job" };
 
 /** Who did what: every view of complaint text, every refused request, and every sign-in. Auditors only. */
 export function AccessLog({ client = defaultApi }: { client?: Api }) {
@@ -115,7 +116,13 @@ export function AccessLog({ client = defaultApi }: { client?: Api }) {
                 <tr key={r.id} className="border-b border-rule-soft align-top" data-testid="access-row">
                   <td className="whitespace-nowrap px-5 py-2.5">{formatWhen(r.at)}</td>
                   <td className="px-3 py-2.5">
-                    {r.username ? <span className="font-semibold">{r.username}</span> : <span className="text-ink-muted">Not signed in</span>}
+                    {r.username ? (
+                      <span className="font-semibold">{r.username}</span>
+                    ) : r.role === "system" ? (
+                      <span className="font-semibold">System</span>
+                    ) : (
+                      <span className="text-ink-muted">Not signed in</span>
+                    )}
                     {r.role && <span className="block text-ink-muted">{ROLE_LABEL[r.role] ?? r.role}</span>}
                   </td>
                   <td className="px-3 py-2.5">

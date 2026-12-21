@@ -21,12 +21,14 @@ def test_reset_clears_demo_data_and_keeps_accounts(desk, tmp_path):
 
     c = desk("supervisor")
     assert c.post("/route", json={"complaint_id": "R1", "text": "My mortgage servicer lost my payment twice."}).status_code == 200
+    assert c.get("/queue").status_code == 200  # signs in: a session and access-log rows to clear
     db = tmp_path / "audit.sqlite"
     shutil.copy(PATHS.audit_db, db)
+    users_before = sqlite3.connect(db).execute("SELECT COUNT(*) FROM users").fetchone()[0]
     counts = _module().reset(db)
     assert counts["complaints"] >= 1 and counts["decisions"] >= 1 and counts["sessions"] >= 1 and counts["access_log"] >= 1
     conn = sqlite3.connect(db)
-    assert conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 3
+    assert conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == users_before >= 3  # accounts kept
     for t in ("complaints", "decisions", "reviews", "sessions", "login_failures", "access_log"):
         assert conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] == 0, t
 

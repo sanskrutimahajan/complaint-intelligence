@@ -112,6 +112,7 @@ The CFPB's tags for these groups are optional boxes the consumer ticks; complain
 - **One label set across a CFPB rename.** In Aug 2023 the CFPB renamed several products; old names are mapped to current ones. See [ADR 002](docs/decisions/002-product-labels.md).
 - **Signed in, by role, and every view logged.** Analysts, supervisors and auditors sign in; one permission table decides what each may do, and only the bank's intake system may send complaints in. The session lives in an httpOnly cookie with CSRF protection, sign-out ends it on the server, and every view of complaint text is recorded in an access log. See [ADR 010](docs/decisions/010-sign-in-and-roles.md).
 - **Personal details removed on the way in.** Card numbers, SSNs, account and routing numbers, phones, emails, names and street addresses become typed placeholders such as `[CARD_NUMBER]` before anything is stored or scored; the original text is never kept. Cards and SSNs are found by checked patterns (Luhn, SSA ranges), and CI fails if their recall on synthetic complaints drops below 100%. See [ADR 011](docs/decisions/011-personal-data.md).
+- **Old text is deleted, decisions are kept.** `make retention` deletes complaint text and notes older than `RETENTION_DAYS` (default 365); every decision and review stays, and the audit log shows "Text deleted under retention policy." on the record.
 - **Stored text is encrypted.** Complaint text and reviewer notes are encrypted field by field (Fernet) with keys from the environment, newest first, and `make rotate-key` moves everything to a new key. Auditors get an access log page showing who viewed or tried to view each complaint.
 - **Duplicates removed.** 1.1M copy-pasted template complaints are dropped, so the test set has no copies of training complaints.
 
@@ -128,6 +129,8 @@ A complaints desk for the analyst working through the queue, built in Next.js (`
 - **About the model:** the model in use and its version, the routing rules, and the comparison table from `make compare`.
 
 ![Audit log](docs/images/audit_log.png)
+
+![Access log, as an auditor sees it: an analyst's refused attempt to open the audit log, and each complaint text they viewed](docs/images/access_log.png)
 
 Run it locally (needs Node 22; first time: `make dashboard-install`). Copy `.env.example` to `.env` and fill in `AUTH_SECRET`, `INTAKE_API_KEY`, `TEXT_ENCRYPTION_KEYS` and the three `DEMO_*_PASSWORD` values (the file says how to generate them); set `DEMO_MODE=1` for the "Try as ..." buttons.
 
@@ -169,6 +172,35 @@ make test           # run the tests
 
 No time for the full download? Run `make sample && make data-sample && make train` to try the pipeline on a small synthetic sample. Its scores are meaningless.
 
+## Path to production
+
+What a bank's security and compliance review would ask for first, and where it stands. Closed means built, tested, and recorded in an ADR.
+
+**Closed in this project**
+
+| Gap | How it's closed | Tested in |
+|---|---|---|
+| Anyone could read and review everything | Sign-in with three roles (analyst, supervisor, auditor) plus an intake-service key; one permission table for every endpoint ([ADR 010](docs/decisions/010-sign-in-and-roles.md)) | `test_auth.py`: every endpoint x every caller, plus a check that no endpoint is missing from the table |
+| The reviewer typed their own name | The reviewer comes from the session; any name in the request is ignored | `test_reviewer_comes_from_the_login_not_the_body` |
+| Session theft and forged requests | Token in an httpOnly, SameSite=Strict cookie; CSRF token and Origin check on reviews and sign-out; 30-minute sessions; sign-out revokes the session on the server | `session.test.ts`, `test_sign_out_ends_the_session_at_once` |
+| Password guessing | Rate limit per address and a 15-minute lockout per account; unknown usernames get the same answer; every sign-in, failure and lockout is logged | `test_sign_in_is_rate_limited_through_the_api`, `test_account_locks_through_the_api` |
+| Personal data in complaint text | Redacted before anything is stored or scored; card and SSN recall gated at 100% in CI; the original text is never stored ([ADR 011](docs/decisions/011-personal-data.md)) | `test_redaction.py`, plus the CI redaction gate |
+| Text readable by anyone with the database file | Field-level encryption of complaint text and notes, keys from the environment, `make rotate-key` | `test_encryption.py` |
+| No record of who saw what | Access log of every text view, refusal and sign-in, with an auditor-only page | `test_access_log_*`, `AccessLog` component test |
+| Text kept forever | `make retention` deletes old text and notes; decisions and reviews stay, and each deletion is on record | `test_retention.py` |
+
+**What a bank still owns**
+
+| Area | What's needed | Why it isn't here |
+|---|---|---|
+| Identity | Its single sign-on (OIDC or SAML) with MFA, roles from its directory groups. The permission table and access log stay as they are. | Passwords kept by the service are a stand-in for the demo. |
+| Keys | Its key-management service or HSM, its rotation schedule, and envelope encryption if it wants keys per period. | An environment variable is enough to show rotation working. |
+| Retention schedule | The number of days, when the clock starts (receipt, closure, last contact), legal holds that stop deletion, and how long the access log itself is kept. | These are legal decisions, not engineering ones. `RETENTION_DAYS` is a placeholder. |
+| Redaction on its own data | Recall measured on a labelled sample of its own complaints, and recognizers for its own identifiers. | Only synthetic and already-redacted public data was available. |
+| Assignment | Assigning complaints to analysts, and a queue filtered to "mine and unassigned". Today every analyst sees every waiting complaint. | Not built; the queue filter has a defined place in `GET /queue`. |
+| Operations | Central logging and alerting on the access log, a shared rate limit across API processes, hosting behind TLS, backups, scheduling of retention. | Deployment decisions. |
+| Risk-flag data | Older American and servicemember status from its own records, with the text model as a fallback ([ADR 003](docs/decisions/003-risk-flag-targets.md)). | Only the CFPB's self-reported tags were available. |
+
 ## Limitations
 
 - Gemini runs on the free tier (500 requests a day), so the 2,000-complaint sample takes about 4 days per mode. Few-shot runs first as the stronger setup; zero-shot follows and may be reported on fewer complaints. Answers are cached and resumed. Only one hosted model was tested.
@@ -187,8 +219,6 @@ No time for the full download? Run `make sample && make data-sample && make trai
 - Near-duplicate templates (copies with small edits) are not removed.
 - The service stores complaint text, redacted and encrypted, so reviewers can read it. A bank might store a reference to its own complaint record instead.
 - Redaction recall is measured on synthetic complaints written from templates; real complaints are messier, and a bank would check recall on a labelled sample of its own. On real CFPB text most name finds are false alarms (mostly company names), at a routing cost of about one complaint in 3,000.
-- Sign-in uses passwords kept by the service. A bank would use its own single sign-on with MFA; the roles, permission table and access log would stay as they are.
-- Complaints are not assigned to analysts, so every analyst sees the whole queue.
 - Only complaints whose consumers agreed to publish their story are included.
 
 ## Roadmap

@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { type Api, api as defaultApi } from "@/lib/api";
 import type { Me } from "@/lib/types";
@@ -20,9 +20,11 @@ export const useSession = () => useContext(SessionContext);
 export function SessionProvider({ children, client = defaultApi, initial = null }: { children: React.ReactNode; client?: Api; initial?: Me | null }) {
   const pathname = usePathname();
   const [me, setMe] = useState<Me | null>(initial);
+  // Set while signing out, so the page doesn't ask "who am I?" again on its way to the sign-in page.
+  const leaving = useRef(false);
 
   useEffect(() => {
-    if (pathname === "/login" || me) return;
+    if (pathname === "/login" || me || leaving.current) return;
     let live = true;
     client.me().then((m) => live && setMe(m)).catch(() => {});
     return () => {
@@ -34,6 +36,7 @@ export function SessionProvider({ children, client = defaultApi, initial = null 
     me: pathname === "/login" ? null : me,
     can: (p) => !!me?.permissions.includes(p),
     signOut: async () => {
+      leaving.current = true;
       try {
         await client.signOut();
       } finally {

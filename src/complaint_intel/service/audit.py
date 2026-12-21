@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS decisions (
 );
 CREATE TABLE IF NOT EXISTS complaints (
     complaint_id TEXT PRIMARY KEY,
-    text TEXT NOT NULL,            -- a bank would store a reference to its complaint record instead
+    text TEXT,                     -- encrypted; NULL once deleted under the retention policy (ADR 011)
     date_received TEXT,
     stored_at TEXT NOT NULL
 );
@@ -60,13 +60,18 @@ _ADDED_COLUMNS = {
         "risk_scores": "TEXT",                # JSON {flag: {"score": s, "threshold": t}}
     },
     "reviews": {"reviewer_username": "TEXT"},  # the signed-in account (ADR 010); reviewer is its display name
-    "complaints": {"channel": "TEXT"},
+    "complaints": {
+        "channel": "TEXT",
+        "text_deleted_at": "TEXT",            # retention (ADR 011): when the text was deleted ...
+        "text_deleted_reason": "TEXT",        # ... and why, e.g. "Text deleted under retention policy (365 days)."
+    },
 }
 
 OUTCOMES = ("routed", "waiting", "confirmed", "corrected")
 CSV_COLUMNS = ["decision_id", "created_at", "complaint_id", "channel", "model", "model_version", "product", "confidence",
                "runner_up", "runner_up_confidence", "risk_flags", "action", "reasons", "due_date", "status",
-               "outcome", "reviewer", "final_product", "reviewed_at", "review_note"]
+               "outcome", "reviewer", "final_product", "reviewed_at", "review_note", "text_deleted_at",
+               "text_deleted_reason"]
 
 
 def _now() -> str:
@@ -87,8 +92,8 @@ _LATEST_REVIEW = """
       ON rv.decision_id = d.id
 """
 _FROM = f"FROM decisions d LEFT JOIN complaints c ON c.complaint_id = d.complaint_id {_LATEST_REVIEW}"
-_COLS = ("d.*, c.text, c.date_received, c.channel, rv.reviewer, rv.final_product, rv.reviewed_at, "
-         "rv.note AS review_note")
+_COLS = ("d.*, c.text, c.date_received, c.channel, c.text_deleted_at, c.text_deleted_reason, rv.reviewer, "
+         "rv.final_product, rv.reviewed_at, rv.note AS review_note")
 # Outcome of a decision, as SQL: what an auditor filters on.
 _OUTCOME_SQL = """CASE WHEN d.status = 'routed' THEN 'routed'
                        WHEN d.status = 'pending_review' THEN 'waiting'
@@ -130,7 +135,25 @@ class AuditLog:
                 if name not in have:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
         self.conn.commit()
+        self._allow_deleted_text()
         self._refuse_plaintext()
+
+    def _allow_deleted_text(self) -> None:
+        """Databases made before retention declared complaints.text NOT NULL. SQLite can't drop a constraint,
+        so rebuild the table once, keeping every column and row."""
+        info = self.conn.execute("PRAGMA table_info(complaints)").fetchall()
+        if not any(c["name"] == "text" and c["notnull"] for c in info):
+            return
+        cols = [c["name"] for c in info]
+        defs = ", ".join(
+            f"{c['name']} {c['type']}" + (" PRIMARY KEY" if c["pk"] else "")
+            + (" NOT NULL" if c["notnull"] and c["name"] != "text" and not c["pk"] else "") for c in info)
+        names = ", ".join(cols)
+        with self.conn:
+            self.conn.execute(f"CREATE TABLE complaints_new ({defs})")
+            self.conn.execute(f"INSERT INTO complaints_new ({names}) SELECT {names} FROM complaints")
+            self.conn.execute("DROP TABLE complaints")
+            self.conn.execute("ALTER TABLE complaints_new RENAME TO complaints")
 
     def _refuse_plaintext(self) -> None:
         """A database written before encryption still holds clear text: say how to fix it, don't serve it."""
@@ -202,6 +225,28 @@ class AuditLog:
             sql += " LIMIT ? OFFSET ?"
             params = (*params, limit, offset)
         return self.conn.execute(sql, params).fetchall()
+
+    @_serialized
+    def delete_old_text(self, cutoff: str, reason: str, at: str | None = None, dry_run: bool = False) -> dict:
+        """Retention: delete the text of complaints stored before ``cutoff`` (ISO time), and their reviewers'
+        notes. Decisions and reviews stay. Complaints still waiting for review are skipped: their text is
+        needed until someone has decided. Returns the complaint IDs deleted and the number skipped."""
+        old = "c.text IS NOT NULL AND c.stored_at < ?"
+        waiting = ("EXISTS (SELECT 1 FROM decisions d WHERE d.complaint_id = c.complaint_id "
+                   "AND d.status = 'pending_review')")
+        ids = [r[0] for r in self.conn.execute(
+            f"SELECT c.complaint_id FROM complaints c WHERE {old} AND NOT {waiting} ORDER BY c.stored_at", (cutoff,))]
+        skipped = self.conn.execute(f"SELECT COUNT(*) FROM complaints c WHERE {old} AND {waiting}", (cutoff,)).fetchone()[0]
+        if ids and not dry_run:
+            marks = ",".join("?" * len(ids))
+            with self.conn:  # secure_delete is on, so the old ciphertext is overwritten, not left in free pages
+                self.conn.execute(
+                    f"UPDATE complaints SET text = NULL, text_deleted_at = ?, text_deleted_reason = ? "
+                    f"WHERE complaint_id IN ({marks})", (at or _now(), reason, *ids))
+                self.conn.execute(
+                    f"UPDATE reviews SET note = NULL WHERE note IS NOT NULL AND decision_id IN "
+                    f"(SELECT id FROM decisions WHERE complaint_id IN ({marks}))", ids)
+        return {"deleted": ids, "skipped_waiting": skipped}
 
     @_serialized
     def complaint_id_for(self, decision_id: int) -> str | None:

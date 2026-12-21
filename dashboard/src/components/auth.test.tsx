@@ -43,6 +43,7 @@ describe("AppHeader", () => {
     await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(api.signOut).toHaveBeenCalled();
     await waitFor(() => expect(assign).toHaveBeenCalledWith("/login"));
+    expect(api.me).not.toHaveBeenCalled(); // no stray "who am I?" call after signing out
     vi.unstubAllGlobals();
   });
 

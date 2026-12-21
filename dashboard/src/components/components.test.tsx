@@ -232,3 +232,18 @@ describe("AccessLog", () => {
     await waitFor(() => expect(accessLog).toHaveBeenLastCalledWith({ allowed: "false", complaint_id: "15419805" }, 50, 0));
   });
 });
+
+describe("Retention", () => {
+  it("says the text was deleted under the retention policy, in the audit log and the case file", async () => {
+    const { AuditTable } = await import("./AuditTable");
+    const { CaseFile } = await import("./CaseFile");
+    const gone = decision({ id: 41, status: "reviewed", text: null, text_deleted_at: "2027-12-22T03:00:00+00:00",
+      text_deleted_reason: "Text deleted under retention policy (365 days)." });
+    const { unmount } = render(<AuditTable rows={[gone, decision({ id: 42 })]} />);
+    expect(screen.getAllByTestId("retention-note")).toHaveLength(1);
+    expect(screen.getByTestId("retention-note")).toHaveTextContent("Text deleted under retention policy on Dec 22, 2027.");
+    unmount();
+    render(<CaseFile decision={gone} />);
+    expect(screen.getByTestId("complaint-text")).toHaveTextContent("Text deleted under retention policy on Dec 22, 2027.");
+  });
+});

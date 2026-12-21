@@ -411,7 +411,7 @@ def audit_one(decision_id: int, request: Request, user: User = Depends(allow("au
 @app.get("/access-log")
 def access_log(
     username: str | None = None,
-    event: Literal["login", "login_failed", "lockout", "logout", "request", "view_text"] | None = None,
+    event: Literal["login", "login_failed", "lockout", "logout", "request", "view_text", "retention"] | None = None,
     allowed: bool | None = None,
     complaint_id: str | None = None,
     limit: int = Query(50, ge=1, le=500),

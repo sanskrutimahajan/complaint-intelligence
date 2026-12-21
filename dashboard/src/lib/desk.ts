@@ -150,6 +150,11 @@ export function railLabel(marks: RailMark[], overdue: number): string {
 // ---------------------------------------------------------------- dates and history
 
 /** "Dec 8, 9:14 AM" in the analyst's time zone. */
+/** "Text deleted under retention policy." with the date, for decisions whose text is gone. */
+export function retentionNote(d: { text_deleted_at?: string | null }): string | null {
+  return d.text_deleted_at ? `Text deleted under retention policy on ${formatDay(d.text_deleted_at.slice(0, 10))}.` : null;
+}
+
 export function formatWhen(iso: string, timeZone?: string): string {
   const d = new Date(iso);
   const date = d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone });

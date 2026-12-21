@@ -29,7 +29,12 @@ TABLE = [
     ("GET", "/products", None, {"analyst", "supervisor", "auditor"}),
     ("GET", "/model", None, {"analyst", "supervisor", "auditor"}),
     ("GET", "/channels", None, {"analyst", "supervisor", "auditor"}),
+    ("GET", "/auth/me", None, {"analyst", "supervisor", "auditor"}),
 ]
+# Open to anyone by design: health check, sign-in, the sign-in page's options, and sign-out (which only ends
+# the caller's own session, if any).
+PUBLIC = {("GET", "/healthz"), ("POST", "/auth/token"), ("GET", "/auth/options"), ("POST", "/auth/demo"),
+          ("POST", "/auth/logout")}
 CALLERS = ["analyst", "supervisor", "auditor", "intake", None]
 
 
@@ -50,6 +55,51 @@ def test_permission_table(desk, caller, method, path, body, allowed):
     else:
         assert r.status_code == 403, r.text
         assert r.json()["detail"].startswith(f"{caller.capitalize()}s can't")
+
+
+def test_every_endpoint_is_in_the_permission_table():
+    """Guards the table against drift: a new endpoint without a row here fails this test."""
+    import re
+
+    from fastapi.routing import APIRoute
+
+    from complaint_intel.service.app import app
+
+    def template(path: str) -> str:
+        return re.sub(r"/\d+", "/{decision_id}", path.split("?")[0])
+
+    tested = {(m, template(p)) for m, p, _, _ in TABLE} | PUBLIC
+    served = {(m, r.path) for r in app.routes if isinstance(r, APIRoute) for m in r.methods if m != "HEAD"}
+    assert served - tested == set(), "endpoints missing from the permission table"
+    assert tested - served == set(), "table rows for endpoints that don't exist"
+
+
+def test_sign_in_is_rate_limited_through_the_api(desk, monkeypatch):
+    from complaint_intel.service.app import get_services
+    from complaint_intel.service.auth import RateLimiter
+
+    s = get_services()
+    monkeypatch.setattr(s.auth, "limiter", RateLimiter(2, 300))
+    anon = desk(None)
+    for _ in range(2):
+        assert anon.post("/auth/token", data={"username": "nobody", "password": "wrong-password-1"}).status_code == 401
+    r = anon.post("/auth/token", data={"username": "supervisor", "password": PASSWORDS["supervisor"]})
+    assert r.status_code == 429 and "Too many" in r.json()["detail"]  # even the right password, from this address
+    assert anon.post("/auth/demo", json={"role": "analyst"}).status_code == 429
+
+
+def test_account_locks_through_the_api(desk):
+    from complaint_intel.config import AUTH
+    from complaint_intel.service.app import get_services
+
+    get_services().auth.upsert_user("lockme", "L. Ock", "analyst", "lockme-password-123")
+    anon = desk(None)
+    for _ in range(AUTH.max_failures):
+        assert anon.post("/auth/token", data={"username": "lockme", "password": "not-it-123456"}).status_code == 401
+    r = anon.post("/auth/token", data={"username": "lockme", "password": "lockme-password-123"})
+    assert r.status_code == 423 and "Try again in" in r.json()["detail"]
+    log = desk("auditor").get("/access-log", params={"username": "lockme", "limit": 50}).json()["items"]
+    assert {"login_failed", "lockout"} <= {e["event"] for e in log}
 
 
 def test_wrong_intake_key_is_refused(desk):

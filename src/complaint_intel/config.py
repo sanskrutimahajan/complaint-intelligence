@@ -174,6 +174,14 @@ class AuthConfig:
 
 
 @dataclass(frozen=True)
+class RetentionConfig:
+    """How long complaint text is kept (ADR 011). A bank sets this from its own retention schedule."""
+
+    # Text older than this many days (counted from when the service stored it) is deleted by `make retention`.
+    days: int = int(os.environ.get("RETENTION_DAYS", 365))
+
+
+@dataclass(frozen=True)
 class RedactionConfig:
     """Personal-data redaction (ADR 011). The spaCy model only affects name finding; cards, SSNs, account
     and routing numbers, phones, emails and addresses are found by patterns either way."""
@@ -198,3 +206,4 @@ SELECTION = SelectionConfig()
 PROMPTING = PromptingConfig()
 AUTH = AuthConfig()
 REDACTION = RedactionConfig()
+RETENTION = RetentionConfig()

@@ -1,5 +1,5 @@
 import type { Decision } from "@/lib/types";
-import { flagLabel, flagSentence, formatConfidence, formatDay, lowConfidenceThreshold, responseText, toneClass } from "@/lib/desk";
+import { flagLabel, flagSentence, formatConfidence, formatDay, lowConfidenceThreshold, retentionNote, responseText, toneClass } from "@/lib/desk";
 import { RedactedText } from "./RedactedText";
 
 /** The complaint itself and why it came to this reviewer. */
@@ -28,7 +28,11 @@ export function CaseFile({ decision: d }: { decision: Decision }) {
       ))}
 
       <div className="mt-5 max-w-[64ch] font-serif text-[18px] leading-[1.65] whitespace-pre-line" data-testid="complaint-text">
-        {d.text ? <RedactedText text={d.text} /> : "The complaint text was not stored for this decision."}
+        {d.text ? (
+          <RedactedText text={d.text} />
+        ) : (
+          <p className="font-sans text-base text-ink-muted">{retentionNote(d) ?? "The complaint text was not stored for this decision."}</p>
+        )}
       </div>
 
       <h3 className="mt-6 mb-2 text-sm font-semibold">Why it came to you</h3>
